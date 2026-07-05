@@ -1,0 +1,21 @@
+{
+  "_meta": {
+    "fetched_at": "2026-07-04T17:44:00Z",
+    "url": "https://waterservices.usgs.gov/nwis/iv/?format=json&sites=03465500&parameterCd=00065&siteStatus=all",
+    "via": "cowork web_fetch",
+    "notes": "CAUTION: response payload carries requestDT 2026-06-05 — the fetch proxy served a cached copy. Cross-checked against NWPS EMBT1 same day (observed 1.26 ft @ 2026-07-04T16:30Z, live). Site confirmed: NOLICHUCKY RIVER AT EMBREEVILLE, TN.",
+    "license": "Public domain (USGS). Provisional."
+  },
+  "body": {
+    "siteName": "NOLICHUCKY RIVER AT EMBREEVILLE, TN",
+    "siteCode": "03465500",
+    "latitude": 36.17824965,
+    "longitude": -82.4551657,
+    "variable": "Gage height, ft (00065)",
+    "value": 1.50,
+    "qualifiers": ["P"],
+    "dateTime": "2026-06-05T03:30:00.000-04:00",
+    "countyCd": "47179",
+    "stateCd": "47"
+  }
+}

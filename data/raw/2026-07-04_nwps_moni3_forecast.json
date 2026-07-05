@@ -1,0 +1,20 @@
+{
+  "_meta": {
+    "fetched_at": "2026-07-04T17:48:00Z",
+    "url": "https://api.water.noaa.gov/nwps/v1/gauges/MONI3/stageflow/forecast",
+    "via": "cowork web_fetch",
+    "notes": "Monroe Lake pool forecast (HPIFA) exists but data[] was empty at fetch time. Also: waterservices.usgs.gov IV returned empty timeSeries for 03372400 params 00065 and 62615 on 2026-07-04 — reservoir stage is carried by RTFI's own gage_height field (550.69 ft at snapshot). Ingestion falls back accordingly.",
+    "license": "Public domain (NOAA)"
+  },
+  "body": {
+    "pedts": "HPIFA",
+    "issuedTime": "2026-07-02T13:24:00Z",
+    "wfo": "IND",
+    "timeZone": "EST5EDT",
+    "primaryName": "Pool",
+    "primaryUnits": "ft",
+    "secondaryName": "Flow",
+    "secondaryUnits": "kcfs",
+    "data": []
+  }
+}

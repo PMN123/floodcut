@@ -1,0 +1,64 @@
+{
+  "_meta": {
+    "fetched_at": "2026-07-04T17:46:00Z",
+    "url": "https://api.water.noaa.gov/nwps/v1/gauges/EMBT1",
+    "via": "cowork web_fetch",
+    "notes": "Trimmed snapshot: datums/descriptions/images omitted; status, flood categories, impact statements, and key crests kept verbatim.",
+    "license": "Public domain (NOAA)"
+  },
+  "body": {
+    "lid": "EMBT1",
+    "usgsId": "03465500",
+    "reachId": "19487554",
+    "name": "Nolichucky River at Embreeville",
+    "rfc": {"abbreviation": "LMRFC", "name": "Lower Mississippi River Forecast Center"},
+    "wfo": {"abbreviation": "MRX", "name": "Morristown"},
+    "state": {"abbreviation": "TN", "name": "Tennessee"},
+    "county": "Washington",
+    "timeZone": "EST5EDT",
+    "latitude": 36.17824965,
+    "longitude": -82.4551657,
+    "pedts": {"observed": "HGIRG", "forecast": "HGIFF"},
+    "status": {
+      "observed": {"primary": 1.26, "primaryUnit": "ft", "secondary": 0.515, "secondaryUnit": "kcfs", "floodCategory": "no_flooding", "validTime": "2026-07-04T16:30:00Z"},
+      "forecast": {"primary": 1.3, "primaryUnit": "ft", "secondary": 0.534, "secondaryUnit": "kcfs", "floodCategory": "no_flooding", "validTime": "2026-07-04T18:00:00Z"}
+    },
+    "flood": {
+      "stageUnits": "ft",
+      "categories": {
+        "major": {"stage": 20},
+        "moderate": {"stage": 16},
+        "minor": {"stage": 12},
+        "action": {"stage": 10}
+      },
+      "crests_key": [
+        {"occurredTime": "2024-09-27T00:00:00Z", "stage": 33.88, "preliminary": "R", "note": "Helene — flood of record, established by high water marks"},
+        {"occurredTime": "1901-05-21T00:00:00Z", "stage": 24.0, "note": "previous record"},
+        {"occurredTime": "1977-11-06T00:00:00Z", "stage": 21.52},
+        {"occurredTime": "1940-08-13T00:00:00Z", "stage": 18.57},
+        {"occurredTime": "2004-09-17T16:00:00Z", "stage": 15.55}
+      ],
+      "impacts": [
+        {"stage": 33.88, "statement": "Flood of record from the 2024 Helene event, as established by high water marks."},
+        {"stage": 24, "statement": "Previous Flood of Record from 1901."},
+        {"stage": 21.5, "statement": "A Bumpus Cove Road resident reported that the 1977 flood was said to have gotten into the house she lives in, which sits on a concrete slab, while it did not get into the house next door, which sits two feet higher atop a crawl space. This is a source of uncertainty of impacts at this location and its relation to gauge measurements downstream near the bridge and any effects of damming the bridge may cause near the gauge. These homes were destroyed by Helene flooding; perhaps some may be rebuilt."},
+        {"stage": 18, "statement": "Water might threaten the lowest of a row of riverside homes along Bumpus Cove Road a half mile upstream from the bridge. Flows this high contain increasing uncertainty as to how the gauge readings downstream near the bridge are reflective of stream heights and impacts along Bumpus Cove Road. These homes were destroyed by Helene flooding; perhaps some may be rebuilt."},
+        {"stage": 17, "statement": "Low spots along Hwy 107 between Embreeville and Erwin might flood."},
+        {"stage": 16, "statement": "Water reaches the pad of the train car at KOA Campground. This campground was destructively impacted by Helene flooding; perhaps it will be restored."},
+        {"stage": 14, "statement": "Back yards of riverside homes along Bumpus Cove Road take substantial water. These homes were destroyed by Helene flooding; perhaps some may be rebuilt."},
+        {"stage": 13, "statement": "Portions of AJ Willis Road will flood."},
+        {"stage": 12, "statement": "Pasture land around the Highway 107 bridge floods. The channel narrows at the bridge just downstream of the gauge, which may elevate the river level at the gauge during higher flows due to damming effect."},
+        {"stage": 11.5, "statement": "Property at Bumpus Cove Road and Little Germany Road floods. Much of the Bumpus Cove area was destroyed by Helene flooding; some structures may gradually be rebuilt."},
+        {"stage": 11, "statement": "The main camping level of the KOA campground is covered by water. This campground was destructively impacted by Helene flooding; perhaps it will be restored."},
+        {"stage": 9.5, "statement": "Low spots along Little Germany Road will begin to flood."},
+        {"stage": 8.5, "statement": "KOA campground impacts increase as water flows through portions a little further in. A narrowing of the channel just downstream from the campground might elevate stream height in the campground during higher flows due to a damming effect."},
+        {"stage": 6.5, "statement": "KOA campground begins to take precautions with sites closest to river."}
+      ]
+    },
+    "upstreamLid": "STRN7",
+    "downstreamLid": "NOLT1",
+    "forecastReliability": "Forecasts are issued routinely year-round.",
+    "ObservedFloodCategory": "no_flooding",
+    "ForecastFloodCategory": "no_flooding"
+  }
+}

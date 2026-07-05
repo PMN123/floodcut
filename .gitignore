@@ -6,3 +6,5 @@ web/dist/
 *.sqlite
 .env
 .DS_Store
+*.sqlite-journal
+vite.config.js.timestamp-*

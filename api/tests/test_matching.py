@@ -32,3 +32,10 @@ def test_no_name_overlap_lowers_confidence(region):
     m = match_impact_to_edge(region, 36.152, -82.397, "Totally Unrelated Xy")
     assert m is not None
     assert m["name_match"] is False
+
+
+def test_match_uses_local_meters_and_checks_radius_before_rounding():
+    region = {"nodes": {"a": {"lat": 59.99, "lon": 0.003}, "b": {"lat": 60.01, "lon": 0.003}},
+              "edges": [{"a": "a", "b": "b"}]}
+    assert match_impact_to_edge(region, 60, 0, max_m=170)["distance_m"] == 167.0
+    assert match_impact_to_edge(region, 60, 0, max_m=166.97) is None

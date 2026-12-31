@@ -1,69 +1,151 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { api } from '../api.js'
+import { routeGeometry } from '../view.js'
 
-export default function RouteMode({ region, now, horizon, inject, onRoute }) {
-  const dests = (region.facilities || []).map((f) => f.node)
-  const [dest, setDest] = useState(dests[0] || null)
-  const [data, setData] = useState(null)
+const OPTIONS = [
+  ['forecast', 'Selected horizon'],
+  ['current', 'Replay clock'],
+  ['normal', 'Without closures'],
+]
+
+export function useRoute(region, view) {
+  const [dest, setDest] = useState(region.facilities[0]?.node)
+  const [key, setKey] = useState('forecast')
+  const [result, setResult] = useState(null)
+  const [attempt, setAttempt] = useState(0)
   const origin = region.ems_origin
-
   useEffect(() => {
     if (!origin || !dest) return
-    api.routes(region.id, { from: origin, to: dest, now, horizon, inject })
-      .then((d) => {
-        setData(d)
-        const path = d.forecast?.edges?.length ? d.forecast : d.normal
-        onRoute?.(null) // route drawn on Overview map only when navigating back
+    const controller = new AbortController()
+    const { signal } = controller
+    api
+      .routes(region.id, { from: origin, to: dest, ...view }, signal)
+      .then((data) => {
+        if (!signal.aborted) setResult({ dest, view, data })
       })
-      .catch(() => setData(null))
-  }, [region.id, origin, dest, now, horizon, inject])
+      .catch(() => {
+        if (!signal.aborted) setResult({ dest, view, error: true })
+      })
+    return () => controller.abort()
+  }, [region.id, dest, origin, view, attempt])
+  const match = result?.dest === dest && result?.view === view
+  const data = match ? result.data : null
+  const line = useMemo(() => routeGeometry(region, data?.[key]), [region, data, key])
+  return {
+    dest,
+    setDest,
+    data,
+    key,
+    setKey,
+    line,
+    error: match && result.error,
+    retry: () => {
+      setResult(null)
+      setAttempt((n) => n + 1)
+    },
+  }
+}
 
-  if (!origin) return <div className="pane">
-    <p style={{ color: 'var(--dim)' }}>Route Mode applies to replay regions with a
-    routing graph. The live-proof region tracks point closures against live data
-    instead.</p></div>
+function routeTime(path) {
+  return path?.time == null ? 'No ground route' : path.time + ' min'
+}
 
-  const fmt = (r) => r?.time == null ? 'NO GROUND ROUTE' : `${r.time} min`
-  const names = (r) => (r?.edges || []).map((e) => e.name).join(' → ') || '—'
-
+export function RouteSummary({ region, route, compare, clock }) {
+  const { dest, data, key, error } = route
+  if (!dest) return null
+  const label = key === 'normal' ? 'Baseline' : key === 'current' ? 'Replay clock' : clock
   return (
-    <div className="pane">
-      <p style={{ marginBottom: 12 }}>
-        From <b>{region.nodes[origin].label}</b> to{' '}
-        <select className="sel" value={dest} onChange={(e) => setDest(e.target.value)}>
-          {dests.map((d) => <option key={d} value={d}>{region.nodes[d].label}</option>)}
-        </select>
-        {'  '}viewing <b>{horizon === 0 ? 'Now' : `+${horizon}h`}</b>
-        {inject > 0 && <span style={{ color: 'var(--yellow)' }}> · injection +{inject} ft</span>}
-      </p>
-
-      {data && <>
-        <div className="routebox">
-          <h3>Normal route (no closures)</h3>
-          <div className="big">{fmt(data.normal)}</div>
-          <div style={{ color: 'var(--dim)', fontSize: 12.5 }}>{names(data.normal)}</div>
-        </div>
-        <div className="routebox">
-          <h3>Current-safe route (closures as of now)</h3>
-          <div className="big" style={{ color: data.current?.time == null ? 'var(--red)' : undefined }}>
-            {fmt(data.current)}</div>
-          <div style={{ color: 'var(--dim)', fontSize: 12.5 }}>{names(data.current)}</div>
-        </div>
-        <div className="routebox">
-          <h3>Forecast-safe route (closures by {horizon === 0 ? 'now' : `+${horizon}h`})</h3>
-          <div className="big" style={{ color: data.forecast?.time == null ? 'var(--red)' : undefined }}>
-            {fmt(data.forecast)}</div>
-          <div style={{ color: 'var(--dim)', fontSize: 12.5 }}>{names(data.forecast)}</div>
-          {data.added_delay_min != null && data.added_delay_min > 0 && (
-            <div style={{ marginTop: 6, color: 'var(--orange)' }}>
-              +{data.added_delay_min} min vs normal</div>)}
-        </div>
-        {data.last_reliable_departure && (
-          <div className="dep">⏱ <b>Last reliable departure: {data.last_reliable_departure}</b>
-            {' '}— after this, the forecast shows no ground route from{' '}
-            {region.nodes[origin].label}. Departing earlier keeps a margin for error.</div>
-        )}
-      </>}
+    <div className="route-summary">
+      <strong>{region.nodes[dest].label}</strong>
+      {error ? (
+        <span>Route unavailable</span>
+      ) : !data ? (
+        <span>Calculating route…</span>
+      ) : (
+        <span>
+          {label} · <b>{routeTime(data[key])}</b>
+          {data.access_loss_time && (
+            <>
+              {' '}
+              · Modeled loss at <b>{data.access_loss_time}</b>
+            </>
+          )}
+        </span>
+      )}
+      {compare && <button onClick={compare}>Compare routes →</button>}
     </div>
+  )
+}
+
+export default function RouteMode({ region, route, clock }) {
+  const { dest, setDest, data, error, key, setKey, retry } = route
+  const originLabel = region.nodes[region.ems_origin].label
+  return (
+    <>
+      <div className="board-heading">
+        <span className="eyebrow">Modeled routes · {clock}</span>
+        <h1>From {originLabel}</h1>
+        <label className="route-dest">
+          Destination
+          <select
+            className="sel"
+            value={dest}
+            onChange={(e) => {
+              setDest(e.target.value)
+              setKey('forecast')
+            }}
+          >
+            {region.facilities.map((f) => (
+              <option key={f.node} value={f.node}>
+                {region.nodes[f.node].label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {error ? (
+        <div className="notice" role="alert">
+          Route comparison unavailable.{' '}
+          <button className="btn" onClick={retry}>
+            Retry
+          </button>
+        </div>
+      ) : !data ? (
+        <p className="loading" role="status">
+          Comparing routes…
+        </p>
+      ) : (
+        <div className="route-body">
+          {data.access_loss_time && (
+            <div className="loss">
+              <h2>Modeled access loss at {data.access_loss_time}</h2>
+              <p>
+                At this time the last path closes. Routes use 3-minute flood estimates. The facility board
+                checks for isolation every 15 minutes.
+              </p>
+            </div>
+          )}
+          <div className="route-options" role="group" aria-label="Path on map">
+            {OPTIONS.map(([id, title]) => (
+              <button key={id} aria-pressed={key === id} onClick={() => setKey(id)}>
+                <span>{title}</span>
+                <strong className={data[id]?.time == null ? 'blocked' : ''}>{routeTime(data[id])}</strong>
+              </button>
+            ))}
+          </div>
+          <p className="route-path">
+            {data[key]?.edges.map((e) => e.name).join(' → ') ||
+              'No connected path remains in this modeled road network.'}
+          </p>
+          {data.added_delay_min > 0 && (
+            <p className="notice">The forecast adds {data.added_delay_min} minutes to the baseline route.</p>
+          )}
+          <p className="footnote">
+            These estimates describe connectivity only. They cannot establish a safe route or a departure
+            deadline.
+          </p>
+        </div>
+      )}
+    </>
   )
 }

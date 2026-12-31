@@ -1,72 +1,69 @@
-# FloodCut architecture
+# How the access model works
 
-```
- Live sources           Ingestion              Store                    API              Web app
- USGS IV (gauges) ──┐   ingest/fetch_usgs   ┌─ PostGIS (production) ┌─ FastAPI      ┌─ React + MapLibre
- USGS RTFI        ──┼─▶ ingest/fetch_rtfi ─▶┤   api/db/schema.sql   │  /regions     │  Action Board
- NWS/NWPS fcst    ──┤   ingest/fetch_nws    │   + pgRouting         │  /actions     │  Timeline (replay)
- OSM (static)     ──┘   ingest/fetch_osm    └─ SQLite LocalStore    │  /live        │  Map (GeoJSON+markers)
-                        ingest/scheduler       (dev/demo, same      │  /routes      │  Route Mode
-                        (15-min loop,           semantics)          │  /facilities  │  Evidence Drawer
-                         raw cache +                                │  /sources     │  Facilities/Sources
-                         source_runs)          Engine (pure,        │  /timeline    │  Replay + inject
-                                               regression-tested)   └─ /briefing    └─ Briefing export
+Three modeled approaches connect Station 4 to the hospital. Closing one bridge
+can leave the shortest path unchanged. Closing the last bridge makes the hospital
+unreachable, even though the hospital itself has no flood threshold.
+
+## Follow one request
+
+```http
+GET /regions/erwin_tn/routes?from=S4&to=H&now=0&horizon=6
 ```
 
-## Design decisions (and why)
+1. [FastAPI](../api/floodcut/main.py) loads the [Erwin scenario](../data/regions/erwin_tn/region.json)
+   from the store. Replay hours are offsets from noon. The view must fit in 24 hours.
+2. [The engine](../api/floodcut/engine.py) linearly interpolates each modeled
+   gauge between hours 0, 3, 6, 12 and 24. It samples every three minutes and
+   records the first time each threshold is reached. An optional test rise
+   changes the river by the requested amount and the tributary by 55% of it.
+3. A link disappears from the undirected graph when its threshold is reached.
+   It stays closed. Dijkstra’s algorithm minimizes travel minutes on the
+   baseline graph, the graph at `now` and the graph at `now + horizon`.
+4. At hour six the Chestoa and Spivey approaches have closed. The remaining
+   Nolichucky Ave path still takes ten modeled minutes. At hour twelve,
+   `forecast.time` is `null` and the path is empty.
 
-**Pure engine, ported not rewritten.** `api/floodcut/engine.py` is a line-faithful port
-of the validated Phase 2 demo engine. `tests/test_engine_regression.py` locks the known
-Helene numbers (RP1 +1.75h … RP5 +10.35h, hospital isolation +7.25h, board order, +3 ft
-inject re-rank). Any divergence fails CI. This preserved the verified narrative while
-moving to real geometry and live data.
+## Why two times appear
 
-**Dual store, one contract.** `store/base.py` defines the interface; `LocalStore`
-(SQLite) runs anywhere with `pip install` and powers dev/demo/tests; `PostGISStore`
-(psycopg + PostGIS + pgRouting) is the production backend (`docker compose up -d db`,
-`make db-init`). `tests/test_store_conformance.py` runs the SAME suite against both —
-set `DATABASE_URL` and the PostGIS path is validated identically. Spatial specifics:
-RTFI→segment matching is shapely in local mode and KNN (`<->`) SQL in PostGIS;
-routing is the regression-tested engine dijkstra on the in-memory graph by default,
-with `floodcut_route()` (pgr_dijkstra) available server-side for the deployed path.
+The graph can only lose a connection when an edge closes. The router checks
+time zero and each distinct closure time. Scrubbing the replay leaves that
+history intact. The last hospital connection disappears at **19:03**. The
+facility board samples every 15 minutes, so its first check without a path is
+**19:15**. A regression test compares both clocks against a full connectivity
+sweep with [NetworkX](../api/tests/test_engine_regression.py).
 
-**Stateless replay API.** `now / horizon / inject` travel as query parameters. Every
-response is reproducible — no server session, no hidden state, trivially cacheable,
-and the video demo can be re-run identically take after take.
+The [board](../api/floodcut/engine.py) orders events by replay hour, lightly
+weighting facility (0.98), neighborhood (0.99) and utility (1.05) events.
+These are fixed scenario priorities. The [briefing](../api/floodcut/briefing.py)
+uses the same cards, separating earlier crossings from the next 12 hours.
+The router evaluates the network at a single instant. It cannot tell whether a
+traveler would finish a trip before a road closes.
 
-**Deterministic decisions.** Recommendations come from transparent rules
-(`engine.recommend`); the 12-hour briefing is assembled from the same cards the board
-shows. No generative model exists anywhere in the decision path.
+## Where each view gets its data
 
-**Two regions, two claims.** `erwin_tn` (replay on the real EMBT1 gauge + official NWS
-categories/impact statements, modeled replay values, labeled) carries the narrative;
-`monroe_in` (real RTFI points currently flooding, live refresh, real timestamps)
-carries the real-time claim. Neither overclaims.
+| View | Input | Computation |
+|---|---|---|
+| Erwin replay | Fixed graph, gauge series and modeled thresholds | Shortest paths and first disconnection |
+| Monroe recording | July 14 NWPS observation and 12 fixed RTFI elevations | Compare levels at retrieval time |
+| Monroe latest | Locally stored readings and forecasts | Check observation age and valid forecast times before comparing levels |
+| [California](../california/README.md) | Six NOAA gauge summaries, station hydrographs, USGS and NWS | Separate browser client. Compares each station with its own flood stage. No routing. |
+| [Routing benchmark](../benchmarks/README.md) | Separate 4,550-segment OpenStreetMap extract | Close each bridge segment independently and compare with NetworkX |
 
-**Region bundles.** One JSON per region (`data/regions/<id>/region.json`) holds gauges,
-graph, impacts, facilities, sources, and integrity labels. `ingest/fetch_osm.py --merge`
-swaps the modeled graph for real OSM geometry in place; everything downstream recomputes.
+The [React client](../web/src/App.jsx) draws local geometry in MapLibre. The
+larger extract supplies street context in Erwin. Only the 16 modeled links
+participate in replay routing. Changing regions does not turn a reference
+elevation into a road closure.
 
-**Offline-first map.** MapLibre with a dark canvas + GeoJSON layers + DOM markers —
-no tile server or glyph server required, so the demo is deterministic on camera; an
-OSM raster basemap is a one-click toggle when online.
+## Storage and refresh
 
-## Engine semantics (contract)
+The [store factory](../api/floodcut/store/__init__.py) validates region bundles
+before exposing them. SQLite is the default. An initialized PostGIS database
+can store the same JSON plus spatial projections of nodes, edges and impact
+points. The API uses Python routing with either store. The optional
+[pgRouting function](../api/db/schema.sql) is separate.
 
-- `stage_at`: piecewise-linear over horizon breakpoints, +inject × per-gauge factor
-- `crossing_hour`: 0.05-h scan, first stage ≥ threshold, 2-dp rounding
-- `status_at`: flooded ≤ now < unsafe ≤ now+horizon < watch ≤ 24h < open
-- `dijkstra`: edges removed once their impact point has crossed by view hour
-- `isolation_hour`: 0.25-h scan for first unreachability
-- `build_cards` sort keys: crossing ×1.05 (infra), isolation ×0.98 (facility),
-  ×0.99 (community) — facility cards float up at equal time
-- `route_compare`: normal (no closures) / current-safe (now) / forecast-safe
-  (now+horizon) + last reliable departure (0.05-h scan)
-- `forecast_crossing`: first NWS forecast point at/above threshold (real forecast
-  time-to-threshold; labeled fallback when no forecast is issued)
-
-## Costs
-
-Runs on a single small VM (Fly.io/Render free-to-$5 tier) + managed Postgres or
-Supabase; the static front end deploys to Vercel/Netlify free tier. LocalStore mode
-runs on a laptop with zero infrastructure — cost-awareness is a rubric line item.
+Starting the API does not fetch gauge data. Explicit [ingestion](../ingest/)
+stores observations and forecasts separately from scenario inputs.
+The [region notes](REGION_LOCK.md) trace the two examples to their
+files. [Data limitations](RESPONSIBLE_DATA.md) describes how timestamps,
+missing records and scope affect interpretation.

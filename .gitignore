@@ -1,10 +1,30 @@
+# Local environments, package caches and build output
+.venv/
 __pycache__/
-*.pyc
+*.py[cod]
 .pytest_cache/
+.ruff_cache/
+.coverage
 node_modules/
-web/dist/
-*.sqlite
-.env
-.DS_Store
-*.sqlite-journal
+/web/dist/
 vite.config.js.timestamp-*
+.env
+.env.*
+!.env.example
+.DS_Store
+
+# Runtime stores, SQLite journals and experimental map exports
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+/data/regions/*/osm_graph.latest.json
+/data/regions/*/region.osm.json
+
+# Ingestion writes new captures here. Only the replay/test fixtures ship.
+/data/raw/*
+!/data/raw/2026-07-04_nwps_embt1.json
+!/data/raw/2026-07-04_nwps_moni3_forecast.json
+!/data/raw/2026-07-04_rtfi_flooding.json
+!/data/raw/2026-07-04_usgs_iv_03465500.json
+!/data/raw/2026-07-14_nwps_moni3_2058.json

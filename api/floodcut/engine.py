@@ -1,29 +1,19 @@
-"""FloodCut analytics engine — pure, deterministic functions.
+"""Deterministic replay of an undirected road graph.
 
-Direct Python port of the validated Phase 2 demo engine (FloodCut_Demo.html,
-18/18 jsdom checks + Node verification). Semantics preserved EXACTLY:
-
-- stage_at: piecewise-linear interpolation over horizon breakpoints + injected rise
-  (scaled per-gauge by inject_factor)
-- crossing_hour: first hour (0..24, 0.05 step, rounded to 2dp) stage >= threshold
-- status_at: flooded | unsafe | watch | open, vs now and now+horizon
-- dijkstra: shortest path with edges removed once their impact point has crossed
-- isolation_hour: first hour (0.25 step) a destination becomes unreachable
-- build_cards: ranked action board (impact cards + facility-isolation cards +
-  community-island cards) with the demo's exact sort keys
-
-No generative model anywhere in the decision path — recommendations are
-transparent rules (see `recommend`). This is a deliberate, rubric-scoring choice.
-
-Regions are plain dicts loaded from region bundles (see data/regions/*/region.json
-and floodcut.models for the schema).
+The hydrograph is interpolated between the supplied readings. Once an
+impact threshold is reached, its links stay closed for the rest of the
+scenario. Route loss uses a three-minute grid. The facility board checks
+on the quarter-hour, so it can report the same disconnection later.
 """
 from __future__ import annotations
 
+import heapq
 import math
-from typing import Any, Optional
+from typing import Optional
 
 INF = math.inf
+REPLAY_HOURS = 24
+SAMPLES_PER_HOUR = 20
 
 # ---------------------------------------------------------------- stage & crossings
 
@@ -47,14 +37,14 @@ def stage_at(region: dict, gauge_id: str, h: float, inject: float = 0.0) -> floa
 def crossing_hour(region: dict, rp_id: str, inject: float = 0.0) -> float:
     """First hour (0..24) at which the impact point's gauge reaches its threshold.
 
-    Scan step 0.05 h, rounded to 2 dp — identical to the demo. INF if never <=24h.
+    Use integer ticks so a crossing exactly on a grid boundary isn't delayed
+    by accumulated floating-point error. INF means no crossing in the replay.
     """
     rp = region["impacts"][rp_id]
-    h = 0.0
-    while h <= 24.0 + 1e-9:
+    for tick in range(REPLAY_HOURS * SAMPLES_PER_HOUR + 1):
+        h = tick / SAMPLES_PER_HOUR
         if stage_at(region, rp["gauge"], h, inject) >= rp["thr"]:
-            return round(h * 100) / 100
-        h += 0.05
+            return h
     return INF
 
 
@@ -65,11 +55,11 @@ def compute_crossings(region: dict, inject: float = 0.0) -> dict[str, float]:
 def status_at(crossing: float, now: float, horizon: float) -> str:
     """flooded (already crossed) | unsafe (within view horizon) | watch (<=24h) | open."""
     view_h = now + horizon
-    if crossing <= now + 0.001:
+    if crossing <= now + 1e-9:
         return "flooded"
-    if crossing <= view_h + 0.001:
+    if crossing <= view_h + 1e-9:
         return "unsafe"
-    if crossing <= 24.001:
+    if crossing <= REPLAY_HOURS:
         return "watch"
     return "open"
 
@@ -79,7 +69,7 @@ def _adjacency(region: dict, crossings: dict[str, float], remove_before_h: float
     adj: dict[str, list] = {k: [] for k in region["nodes"]}
     for e in region["edges"]:
         rp = e.get("rp")
-        if rp and crossings.get(rp, INF) <= remove_before_h + 0.001:
+        if rp and crossings.get(rp, INF) <= remove_before_h + 1e-9:
             continue  # edge closed by its impact point
         adj[e["a"]].append((e["b"], e["min"], e))
         adj[e["b"]].append((e["a"], e["min"], e))
@@ -92,7 +82,6 @@ def dijkstra(region: dict, frm: str, to: str,
 
     Returns {"time": minutes|INF, "path": [node ids], "edges": [edge dicts]}.
     """
-    import heapq
     adj = _adjacency(region, crossings, remove_before_h)
     dist = {k: INF for k in region["nodes"]}
     prev: dict[str, str] = {}
@@ -117,20 +106,33 @@ def dijkstra(region: dict, frm: str, to: str,
         return {"time": INF, "path": [], "edges": []}
     path, edges, c = [to], [], to
     while c != frm:
-        edges.insert(0, prev_e[c])
+        edges.append(prev_e[c])
         c = prev[c]
-        path.insert(0, c)
-    return {"time": dist[to], "path": path, "edges": edges}
+        path.append(c)
+    return {"time": dist[to], "path": path[::-1], "edges": edges[::-1]}
+
+
+def access_loss_hour(region: dict, frm: str, to: str, crossings: dict[str, float]) -> float:
+    """First disconnection in the replay, independent of the viewer's clock.
+
+    Reachability only changes when an edge closes. Check the initial state
+    and each distinct closure, even when several roads share one threshold.
+    """
+    events = {0.0}
+    for edge in region["edges"]:
+        hour = crossings.get(edge.get("rp"), INF)
+        if 0 < hour <= REPLAY_HOURS:
+            events.add(hour)
+    for hour in sorted(events):
+        if dijkstra(region, frm, to, crossings, hour)["time"] == INF:
+            return hour
+    return INF
 
 
 def isolation_hour(region: dict, frm: str, to: str, crossings: dict[str, float]) -> float:
-    """First hour (0..24, 0.25 step) at which `to` becomes unreachable from `frm`."""
-    h = 0.0
-    while h <= 24.0 + 1e-9:
-        if dijkstra(region, frm, to, crossings, h)["time"] == INF:
-            return round(h * 100) / 100
-        h += 0.25
-    return INF
+    """First quarter-hour board check that observes disconnection."""
+    lost = access_loss_hour(region, frm, to, crossings)
+    return math.ceil(lost * 4) / 4 if lost != INF else INF
 
 # ---------------------------------------------------------------- formatting
 
@@ -139,8 +141,7 @@ def fmt_dur(h: float) -> str:
         return "—"
     if h <= 0:
         return "now"
-    hours = int(h)
-    mins = round((h - hours) * 60)
+    hours, mins = divmod(round(h * 60), 60)
     out = (f"{hours}h " if hours else "") + (f"{mins}m" if mins else ("" if hours else "0m"))
     return out.strip()
 
@@ -152,33 +153,66 @@ def clock_from_hour(h: float, base_minutes: int = 720) -> str:
 
 # ---------------------------------------------------------------- recommendations (deterministic rules)
 
-def recommend(rp: dict, st: str) -> dict:
-    """Transparent rule-based action text. No generative model — by design."""
+def recommend(rp: dict, st: str, *, gates_link: bool = True) -> dict:
+    """Suggest a model check for each threshold, never a dispatch decision."""
+    if not gates_link:
+        return {"head": "Compare the gauge and threshold",
+                "body": "The marker changes color when the modeled water level reaches the threshold."}
     if rp.get("kind") == "infra":
-        return {"head": "Pre-stage utility access",
-                "body": "Notify the utility operator; stage generator, fuel, and operators "
-                        "on the reachable side before the access road closes."}
+        return {"head": "Check the facility link",
+                "body": "The modeled road serves a utility. Its closure says nothing about power or water service."}
     if rp.get("flashy"):
-        return {"head": "Treat as short-fuse closure",
-                "body": "Flashy creek crossing — notify public works to pre-position "
-                        "barricades; reroute EMS off this segment now."}
+        return {"head": "Compare the two gauges",
+                "body": "This crossing follows the tributary hydrograph. Compare its timing with the main river."}
     if st == "flooded":
-        return {"head": "Confirm closure & barricade",
-                "body": "Dispatch public works to barricade; update responder route plan; "
-                        "mark segment closed in CAD."}
+        return {"head": "Trace the detour",
+                "body": "The replay has removed this link. Compare the current path with the baseline."}
     if st == "unsafe":
-        return {"head": "Notify public works & EMS",
-                "body": "Pre-stage barricades, update responder routing, and monitor the "
-                        "gauge at 15-min intervals before threshold."}
-    return {"head": "Monitor gauge",
-            "body": "Watch condition — re-check at next gauge update; no action required yet."}
+        return {"head": "Compare routes",
+                "body": "This link drops out within the selected horizon. Check which destinations lose access."}
+    return {"head": "Inspect the threshold",
+            "body": "Move the timeline to the crossing time to see which paths change."}
+
+
+def _isolation_card(region: dict, dest: str, hour: float, now: float,
+                    horizon: float, community: bool) -> dict:
+    """Both kinds of access alert share the board's quarter-hour sampling."""
+    node = region["nodes"][dest]
+    facility = next((f for f in region.get("facilities", []) if f["node"] == dest), {})
+    cfg = facility.get("card", {})
+    base = region.get("clock_base_minutes", 720)
+    clock = clock_from_hour(hour, base)
+    labels = {
+        "origin": region["nodes"][region["ems_origin"]]["label"],
+        "clock": clock,
+        "dur": fmt_dur(hour - now),
+        "stage_clock": clock_from_hour(max(0, hour - 1), base),
+    }
+    status = status_at(hour, now, horizon)
+    kind = "Community" if community else "Facility"
+    default = "The {clock} model check finds no path from {origin}."
+    return {
+        "id": f"FAC_{dest}", "kind": status, "sev": status,
+        "ttt": hour - now, "crossing": hour, "clock": clock, "fac_node": dest,
+        "title": f"{kind} isolation — {node['label']}",
+        "sub": facility.get("note", "") if community else facility.get("type", node.get("type", "")),
+        "consequence": cfg.get("consequence_template", default).format(**labels),
+        "action": {
+            "head": cfg.get("action_head", "Review the final connection").format(**labels),
+            "body": cfg.get("action_body", "Compare paths before and after the modeled closure."),
+        },
+        "confidence": cfg.get("confidence", "Medium"),
+        "sources": ["Modeled road graph and gauge series"],
+        "sort_key": hour * (0.99 if community else 0.98),
+    }
+
 
 # ---------------------------------------------------------------- action board
 
 def build_cards(region: dict, now: float = 0.0, horizon: float = 0.0,
                 inject: float = 0.0,
                 crossings: Optional[dict[str, float]] = None) -> list[dict]:
-    """Ranked action board. Faithful port of the demo's buildCards():
+    """Ranked action board using the scenario's priority weights:
 
     - impact-point cards (sortKey = crossing * 1.05 for infra, else crossing)
     - facility-isolation cards for region["iso_facilities"] (sortKey = iso * 0.98)
@@ -188,9 +222,9 @@ def build_cards(region: dict, now: float = 0.0, horizon: float = 0.0,
         crossings = compute_crossings(region, inject)
     base = region.get("clock_base_minutes", 720)
     origin = region.get("ems_origin")
-    view_h = now + horizon
     cards: list[dict] = []
 
+    gates = {edge.get("rp") for edge in region["edges"]}
     for rp_id, rp in region["impacts"].items():
         c = crossings[rp_id]
         if c == INF:
@@ -203,7 +237,7 @@ def build_cards(region: dict, now: float = 0.0, horizon: float = 0.0,
             "ttt": c - now, "crossing": c, "clock": clock_from_hour(c, base),
             "title": rp["title"], "sub": rp.get("jurisdiction", ""),
             "consequence": rp["consequence"],
-            "action": recommend(rp, st),
+            "action": recommend(rp, st, gates_link=rp_id in gates),
             "confidence": rp.get("confidence", "Medium"),
             "sources": rp.get("sources", []),
             "thr": rp["thr"], "gauge": rp["gauge"],
@@ -212,99 +246,36 @@ def build_cards(region: dict, now: float = 0.0, horizon: float = 0.0,
             "sort_key": c * (1.05 if rp.get("kind") == "infra" else 1.0),
         })
 
-    def _sev(iso: float) -> str:
-        return "flooded" if iso <= now else "unsafe" if iso <= view_h else "watch"
-
     if origin:
-        for fn in region.get("iso_facilities", []):
-            iso = isolation_hour(region, origin, fn, crossings)
-            if iso == INF:
-                continue
-            node = region["nodes"][fn]
-            fac = next((f for f in region.get("facilities", []) if f["node"] == fn), {})
-            card_cfg = fac.get("card", {})
-            sev = _sev(iso)
-            consequence = card_cfg.get("consequence_template",
-                "All ground routes from {origin} lost by {clock} ({dur}).").format(
-                origin=region["nodes"][origin]["label"], clock=clock_from_hour(iso, base),
-                dur=fmt_dur(iso - now),
-                stage_clock=clock_from_hour(max(0.0, iso - 1), base))
-            action = {
-                "head": card_cfg.get("action_head", "Review facility access plan").format(
-                    stage_clock=clock_from_hour(max(0.0, iso - 1), base)),
-                "body": card_cfg.get("action_body",
-                    "Confirm evacuation/access decision with the facility while ground "
-                    "routes remain open."),
-            }
-            cards.append({
-                "id": f"FAC_{fn}", "kind": sev, "sev": sev,
-                "ttt": iso - now, "crossing": iso, "clock": clock_from_hour(iso, base),
-                "fac_node": fn,
-                "title": f"Facility isolation — {node['label']}",
-                "sub": fac.get("type", node.get("type", "")),
-                "consequence": consequence, "action": action,
-                "confidence": card_cfg.get("confidence", "Medium"),
-                "sources": ["route + gauge analysis"],
-                "sort_key": iso * 0.98,
-            })
-        for cn in region.get("community_nodes", []):
-            iso = isolation_hour(region, origin, cn, crossings)
-            if iso == INF:
-                continue
-            node = region["nodes"][cn]
-            fac = next((f for f in region.get("facilities", []) if f["node"] == cn), {})
-            card_cfg = fac.get("card", {})
-            sev = _sev(iso)
-            cards.append({
-                "id": f"FAC_{cn}", "kind": sev, "sev": sev,
-                "ttt": iso - now, "crossing": iso, "clock": clock_from_hour(iso, base),
-                "fac_node": cn,
-                "title": f"Community isolation — {node['label']}",
-                "sub": fac.get("note", ""),
-                "consequence": card_cfg.get("consequence_template",
-                    "Community becomes an access island by {clock}.").format(
-                    clock=clock_from_hour(iso, base), dur=fmt_dur(iso - now),
-                    stage_clock=clock_from_hour(max(0.0, iso - 1), base)),
-                "action": {
-                    "head": card_cfg.get("action_head", "Complete wellness checks").format(
-                        stage_clock=clock_from_hour(max(0.0, iso - 1), base)),
-                    "body": card_cfg.get("action_body",
-                        "Door-to-door checks; offer shelter transport; stage supplies on "
-                        "the island side before the connector closes."),
-                },
-                "confidence": card_cfg.get("confidence", "Medium"),
-                "sources": ["route + gauge analysis"],
-                "sort_key": iso * 0.99,
-            })
+        for key in ("iso_facilities", "community_nodes"):
+            for dest in region.get(key, []):
+                hour = isolation_hour(region, origin, dest, crossings)
+                if hour != INF:
+                    cards.append(_isolation_card(region, dest, hour, now, horizon,
+                                                  community=key == "community_nodes"))
 
     cards.sort(key=lambda c: c["sort_key"])
     return cards
 
-# ---------------------------------------------------------------- route compare & departure window
+
+# ---------------------------------------------------------------- route comparison
 
 def route_compare(region: dict, frm: str, to: str, now: float, horizon: float,
                   inject: float = 0.0) -> dict:
-    """Normal vs current-safe vs forecast-safe route + last reliable departure."""
+    """Compare paths through the baseline, current and projected road graphs."""
     crossings = compute_crossings(region, inject)
     base = region.get("clock_base_minutes", 720)
     normal = dijkstra(region, frm, to, crossings, -1.0)          # ignore closures
     current = dijkstra(region, frm, to, crossings, now)          # closures as of now
     forecast = dijkstra(region, frm, to, crossings, now + horizon)  # closures by view time
 
-    # Last reliable departure: latest now-time H such that the graph at H still connects.
-    last_dep = INF
-    h = now
-    while h <= 24.0 + 1e-9:
-        if dijkstra(region, frm, to, crossings, h)["time"] == INF:
-            last_dep = round(h * 100) / 100
-            break
-        h += 0.05
+    lost = access_loss_hour(region, frm, to, crossings)
     return {
         "normal": normal, "current": current, "forecast": forecast,
         "added_delay_min": (forecast["time"] - normal["time"])
             if forecast["time"] != INF and normal["time"] != INF else None,
-        "isolation_hour": last_dep,
-        "last_reliable_departure": clock_from_hour(last_dep, base) if last_dep != INF else None,
+        "isolation_hour": lost,
+        "access_loss_time": clock_from_hour(lost, base) if lost != INF else None,
     }
 
 # ---------------------------------------------------------------- live mode & forecast

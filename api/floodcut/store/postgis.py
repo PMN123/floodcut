@@ -1,10 +1,9 @@
-"""PostGISStore — production backend (PostgreSQL + PostGIS + pgRouting).
+"""Optional PostgreSQL storage with PostGIS and pgRouting.
 
 Apply api/db/schema.sql first (make db-init). Region bundles are stored with
 full fidelity in regions.doc (JSONB) AND normalized into spatial tables
-(nodes/edges/impacts/gauges/facilities) so PostGIS spatial SQL and pgRouting
-work over them. The same conformance test suite that validates LocalStore
-runs against this class when DATABASE_URL is set (api/tests/test_store_conformance.py).
+(nodes, edges and impacts). Use a disposable FLOODCUT_TEST_DATABASE_URL
+to run the optional database conformance tests.
 """
 from __future__ import annotations
 
@@ -24,16 +23,6 @@ class PostGISStore(Store):
         return self._psycopg.connect(self.url)
 
     # ---- regions
-    def seed_from_bundles(self, bundles_dir: str) -> None:
-        import os
-        if not os.path.isdir(bundles_dir):
-            return
-        for rid in sorted(os.listdir(bundles_dir)):
-            p = os.path.join(bundles_dir, rid, "region.json")
-            if os.path.isfile(p):
-                with open(p) as f:
-                    self.put_region(json.load(f))
-
     def list_regions(self) -> list[dict]:
         with self._conn() as conn:
             rows = conn.execute(
@@ -76,8 +65,9 @@ class PostGISStore(Store):
                      e.get("rp"), a["lon"], a["lat"], b["lon"], b["lat"],
                      e["min"], e["min"]))
             for key, rp in doc.get("impacts", {}).items():
-                lat = rp.get("lat") or doc["nodes"].get(rp.get("node", ""), {}).get("lat")
-                lon = rp.get("lon") or doc["nodes"].get(rp.get("node", ""), {}).get("lon")
+                anchor = doc["nodes"].get(rp.get("node"), {})
+                lat = rp.get("lat", anchor.get("lat"))
+                lon = rp.get("lon", anchor.get("lon"))
                 conn.execute(
                     "INSERT INTO impacts(region_id, key, gauge_key, thr, kind, "
                     "confidence, title, doc, geom) VALUES(%s,%s,%s,%s,%s,%s,%s,"
@@ -100,7 +90,7 @@ class PostGISStore(Store):
             rows = conn.execute(
                 "SELECT DISTINCT ON (gauge_key) gauge_key, value, ts, source "
                 "FROM observations WHERE region_id=%s "
-                "ORDER BY gauge_key, id DESC", (region_id,)).fetchall()
+                "ORDER BY gauge_key, (source='rtfi_fallback'), ts DESC, id DESC", (region_id,)).fetchall()
         return {g: {"value": v, "ts": str(ts), "source": src}
                 for g, v, ts, src in rows}
 
@@ -117,7 +107,7 @@ class PostGISStore(Store):
         with self._conn() as conn:
             row = conn.execute(
                 "SELECT issued, series FROM forecasts WHERE region_id=%s AND "
-                "gauge_key=%s ORDER BY id DESC LIMIT 1",
+                "gauge_key=%s ORDER BY issued DESC, id DESC LIMIT 1",
                 (region_id, gauge_key)).fetchone()
         if not row:
             return None
@@ -148,7 +138,7 @@ class PostGISStore(Store):
                 (source, fetched_at, url, json.dumps(payload)))
             conn.commit()
 
-    # ---- PostGIS/pgRouting extras (deployed path; see schema.sql)
+    # ---- Optional PostGIS/pgRouting queries. The API uses the Python router.
     def nearest_edge(self, region_id: str, lat: float, lon: float,
                      max_m: float = 250.0) -> Optional[dict]:
         """RTFI point -> nearest road segment via PostGIS KNN."""

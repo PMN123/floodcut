@@ -1,7 +1,9 @@
 fastapi>=0.110
 uvicorn>=0.29
 pydantic>=2.6
-httpx>=0.27
+httpx>=0.27,<1
+# New Starlette test clients use httpx2. The feed workers use httpx.
+httpx2>=2,<3; python_version >= "3.11"
 networkx>=3.2
 shapely>=2.0
 psycopg[binary]>=3.1

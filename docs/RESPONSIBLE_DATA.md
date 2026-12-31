@@ -1,48 +1,56 @@
-# Responsible data handling
+# Interpreting the data
 
-Treated as a first-class constraint (rubric category 3), not an afterthought.
+FloodCut is a demonstration. It supplies no verified road closures, navigable
+routes, departure deadlines or emergency instructions. Use official local
+guidance for actual conditions.
 
-## Labeling — observed / forecast / modeled / inferred; live / replayed / injected
+## What a timestamp means
 
-- Every region carries an `integrity_banner` rendered permanently in the UI header.
-- `erwin_tn` is a **replay**: the event, the gauge (USGS 03465500 / NWS EMBT1
-  "Nolichucky River at Embreeville" — the accurate label, fixing the Phase 2
-  limitation), the official NWS flood categories, and the NWS impact statements are
-  REAL; the replay hydrograph, thresholds RP1–RP6, road topology, and populations are
-  modeled and labeled as such on every surface (banner, cards via `thr_type`,
-  Evidence Drawer limitations, briefing header, sources registry `kind`).
-- `monroe_in` is **live**: real RTFI reference points and thresholds with real fetch
-  timestamps; USGS/NWS provisional-data caveats surfaced in the drawer.
-- Test-data injection (+3 ft) shows a persistent **⚠ TEST INJECTION** badge in the
-  status strip and is stamped into any briefing generated while active.
-- Stale data lowers confidence and is labeled (fresh/aging/stale in Sources) —
-  never hidden.
+| Time | Meaning |
+|---|---|
+| Observation | When the gauge measured the level |
+| Retrieval | When a worker obtained the response |
+| Issue | When a forecast was published |
+| Valid | The time a forecast point describes |
+| Replay | An offset from the modeled noon start in Erwin |
 
-## No PII
+The [Monroe recording](../data/raw/2026-07-14_nwps_moni3_2058.json)
+evaluates observation age at the original retrieval. It never borrows a
+forecast or worker history from the latest view. A missing or invalid saved
+file produces an error instead of silently switching data sources.
 
-- Vulnerability context is **aggregate only** (HHS emPOWER tract/ZIP counts, FEMA NRI
-  county/tract indices) and described in-product as prioritization context — never an
-  individual registry. No names, addresses, or individual health data exist anywhere
-  in the system.
-- No social media ingestion; no scraping of individuals.
+The **latest** view reads the local store. Without an observation the current
+status is unknown. Even a successful fetch can carry old measurements.
+A [saved USGS response](../data/raw/2026-07-04_usgs_iv_03465500.json) captured
+on July 4 contains a June 5 reading.
 
-## Deterministic decisions
+- Readings up to 30 minutes old are fresh. After 30 minutes they are aging.
+  After 120 minutes the board reports unknown current status and retains
+  historical context. A timestamp over five minutes in the future is unknown.
+- The [RTFI capture](../data/raw/2026-07-04_rtfi_flooding.json) contains
+  heights without measurement times. A fallback height has a retrieval time
+  only. It cannot override a dated reading or establish current conditions.
+- Forecasts require an issue time no more than 24 hours old. The comparison
+  uses the first remaining valid point at or above a threshold. It does not
+  interpolate the time between points. Expired or missing coverage is labeled.
+- [Input checks](../api/floodcut/measurements.py) reject nonfinite heights,
+  missing-value codes and incompatible units. Timestamps need an explicit
+  UTC offset. The [ingestion tests](../api/tests/test_ingest.py) cover saved
+  responses and gauge identities without contacting external services.
 
-- Recommendations come from transparent rules (`engine.recommend`,
-  facility card templates). No generative model is in the decision path.
-- The 12-hour briefing is assembled deterministically from the same cards the board
-  shows and says so in its footer.
+## Scope and attribution
 
-## Provenance
+Erwin’s facility locations, road connections, costs, threshold values and
+gauge series are illustrative. Confidence labels are scenario assumptions,
+not measured probabilities. A test rise changes only the current request.
+Markdown and CSV briefings identify the replay and any added rise.
 
-- Every card exposes its gauge, threshold, threshold type, confidence, and sources;
-  the Evidence Drawer is one click from any recommendation.
-- Ingestion workers cache raw responses (`data/raw/`, `raw_cache` table) and record
-  every run in `source_runs` (ok / error / fallback with reasons) — e.g. the Monroe
-  Lake reservoir IV quirk is recorded as an explicit `fallback` with its reason.
+The repository uses no individual health records, household data or patient
+registry. The model does not infer a person’s needs or the operating status
+of a facility.
 
-## Licenses
-
-USGS/NOAA: public domain (provisional-data caveats shown). OSM: ODbL, attributed on
-the map. HIFLD/emPOWER/NRI: public/agency terms, aggregate use. All within the
-challenge's IP terms; no third-party trademarks in the product or video.
+The [region notes](REGION_LOCK.md) identify the saved USGS and NOAA/National
+Weather Service records. Measurements can be provisional. Geographic data
+© [OpenStreetMap contributors](https://www.openstreetmap.org/copyright),
+available under the Open Database License (ODbL). The road graph uses
+estimated speeds and treats roads as undirected.

@@ -1,178 +1,327 @@
 import React, { useEffect, useRef, useState } from 'react'
-import maplibregl from 'maplibre-gl'
+import { createPortal } from 'react-dom'
+import * as maplibregl from 'maplibre-gl'
+import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
+import roadGraphUrl from '../../../data/regions/erwin_tn/osm_graph.json?url&no-inline'
 import { SEV_COLOR } from '../api.js'
+import { OBS_STATUS } from '../view.js'
 
-// Offline-first: dark canvas + GeoJSON layers + DOM markers (no remote tiles,
-// no glyph server — deterministic for filming). Optional OSM raster toggle.
-const BASE_STYLE = {
-  version: 8,
-  sources: {},
-  layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#0b0f14' } }],
+maplibregl.setWorkerUrl(mapWorkerUrl)
+
+const SYMBOL = {
+  hospital: 'H',
+  hosp2: 'H',
+  nursing: 'N',
+  ems: '✚',
+  shelter: '⌂',
+  community: '⌂',
+  water: 'W',
+}
+const MAP_KEY = {
+  flooded: 'Closed at replay time',
+  unsafe: 'Closes by forecast time',
+  watch: 'Later in the replay',
 }
 
-const FAC_STYLE = {
-  hospital: { txt: 'H', bg: '#7f1d1d', bd: '#fecaca' },
-  hosp2: { txt: 'H', bg: '#243044', bd: '#7e93b3' },
-  nursing: { txt: 'N', bg: '#134e4a', bd: '#5eead4' },
-  ems: { txt: '★', bg: '#1e3a8a', bd: '#93c5fd' },
-  shelter: { txt: '⌂', bg: '#14532d', bd: '#86efac' },
-  water: { txt: '◈', bg: '#0c4a6e', bd: '#7dd3fc' },
-  community: { txt: '⌂', bg: '#3b1d09', bd: '#fed7aa' },
-  bridge: { txt: '=', bg: '#1f2937', bd: '#64748b' },
-  jct: null,
+function fitArea(map, region, all = false) {
+  const points = [
+    ...Object.values(region.nodes),
+    ...Object.values(region.impacts),
+    ...Object.values(region.gauges),
+  ].filter((p) => Number.isFinite(p.lon) && Number.isFinite(p.lat) && (all || p.type !== 'hosp2'))
+  if (!points.length) return
+  const bounds = new maplibregl.LngLatBounds()
+  for (const p of points) bounds.extend([p.lon, p.lat])
+  const { clientWidth: w, clientHeight: h } = map.getContainer()
+  const side = Math.min(95, w * 0.12)
+  map.fitBounds(bounds, {
+    padding: { top: Math.min(128, h * 0.27), bottom: Math.min(98, h * 0.22), left: side, right: side },
+    duration: 0,
+    maxZoom: 14,
+  })
 }
 
-function edgeFeature(region, e) {
-  const a = region.nodes[e.a], b = region.nodes[e.b]
-  const coords = e.geometry || [[a.lon, a.lat], [b.lon, b.lat]]
-  return { type: 'Feature', properties: { name: e.name, rp: e.rp || '' },
-    geometry: { type: 'LineString', coordinates: coords } }
+const lines = (coordinates) => ({
+  type: 'Feature',
+  properties: {},
+  geometry: { type: 'MultiLineString', coordinates },
+})
+const collection = (features = []) => ({ type: 'FeatureCollection', features })
+
+function addLines(map, id, data, paint, source = id) {
+  if (id === source) map.addSource(id, { type: 'geojson', data })
+  map.addLayer({ id, type: 'line', source, layout: { 'line-join': 'round', 'line-cap': 'round' }, paint })
+}
+
+function addLayers(map, region) {
+  addLines(map, 'streets', collection(), { 'line-color': '#ffffff', 'line-width': 1.5, 'line-opacity': 0.85 })
+  addLines(
+    map,
+    'water',
+    lines([
+      ...(region.river_lines || (region.river_path?.length ? [region.river_path] : [])),
+      ...(region.creek_lines || []),
+    ]),
+    { 'line-color': '#78b5d4', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 3, 15, 10] },
+  )
+  addLines(map, 'outline', collection(), { 'line-color': '#ffffff', 'line-width': 7 })
+  addLines(map, 'links', null, { 'line-color': ['get', 'color'], 'line-width': 3.5 }, 'outline')
+  addLines(map, 'path', collection(), { 'line-color': '#0065d6', 'line-width': 5, 'line-dasharray': [1.6, 1] })
+}
+
+function plottedLinks(region, cards) {
+  const colors = new Map(cards.map((c) => [c.id, SEV_COLOR[c.sev]]))
+  return collection(
+    region.edges.map((edge) => {
+      const a = region.nodes[edge.a],
+        b = region.nodes[edge.b]
+      return {
+        type: 'Feature',
+        properties: { color: colors.get(edge.rp) || '#687a82' },
+        geometry: {
+          type: 'LineString',
+          coordinates: edge.geometry || [
+            [a.lon, a.lat],
+            [b.lon, b.lat],
+          ],
+        },
+      }
+    }),
+  )
+}
+
+// Retain the same marker (including keyboard focus) as the replay clock advances.
+function Marker({ map, location, label, symbol, caption, color, selected, onClick }) {
+  const [host] = useState(() => document.createElement('div'))
+  const { lon, lat } = location
+  useEffect(() => {
+    const marker = new maplibregl.Marker({ element: host }).setLngLat([lon, lat]).addTo(map)
+    return () => marker.remove()
+  }, [map, lon, lat, host])
+  const Tag = onClick ? 'button' : 'span'
+  return createPortal(
+    <Tag
+      className={
+        'pin' + (selected ? ' selected' : '') + (!symbol ? ' point' : '') + (symbol === '▲' ? ' gauge-pin' : '')
+      }
+      title={label}
+      aria-haspopup={onClick ? 'dialog' : undefined}
+      aria-label={
+        onClick && !caption ? [symbol, 'Map evidence for ' + label].filter(Boolean).join(' ') : undefined
+      }
+      onClick={onClick}
+      style={{ '--pin-color': color }}
+    >
+      {symbol} {caption && <span className="pin-label">{caption}</span>}
+    </Tag>,
+    host,
+  )
+}
+
+function Markers({ map, region, cards, selected, onSelect }) {
+  const byNode = new Map(cards.map((c) => [c.fac_node || c.node, c]))
+  return (
+    <>
+      {Object.entries(region.nodes).map(([id, node]) => {
+        const card = byNode.get(id)
+        const ref = card?.node && card.id
+        const symbol = ref || SYMBOL[node.type]
+        if (!symbol) return null
+        const caption = node.type === 'hospital' ? node.label : node.type === 'ems' ? 'Station 4' : null
+        return (
+          <Marker
+            key={id}
+            map={map}
+            location={node}
+            label={card?.title || node.label}
+            symbol={symbol}
+            caption={caption}
+            color={ref ? SEV_COLOR[card.sev] : node.type === 'hospital' ? '#0053a8' : '#224659'}
+            selected={card && selected?.id === card.id}
+            onClick={card && (() => onSelect(card.id))}
+          />
+        )
+      })}
+      {cards
+        .filter((c) => c.lat != null && c.lon != null)
+        .map((c) => (
+          <Marker
+            key={c.id}
+            map={map}
+            location={c}
+            label={c.title}
+            color={SEV_COLOR[c.status]}
+            selected={selected?.id === c.id}
+            onClick={() => onSelect(c.id)}
+          />
+        ))}
+      {Object.entries(region.gauges).map(
+        ([id, g]) =>
+          g.lat != null && <Marker key={id} map={map} location={g} label={g.name} symbol="▲" color="#166989" />,
+      )}
+    </>
+  )
 }
 
 export default function MapView({ region, actions, isLive, selected, onSelect, route }) {
   const el = useRef(null)
-  const map = useRef(null)
-  const markers = useRef([])
-  const [osm, setOsm] = useState(false)
-  const [ready, setReady] = useState(false)
+  const [map, setMap] = useState(null)
+  const [mapFailed, setMapFailed] = useState(false)
+  const [tiles, setTiles] = useState(false)
+  const [tileError, setTileError] = useState(false)
+  const [streetError, setStreetError] = useState(false)
 
-  // init once per region
   useEffect(() => {
-    const m = new maplibregl.Map({
-      container: el.current, style: BASE_STYLE, attributionControl: false,
-    })
-    m.addControl(new maplibregl.AttributionControl({
-      customAttribution: 'Data: USGS, NOAA/NWS · Geometry: ' +
-        (region.geometry_status?.startsWith('real') ? '© OpenStreetMap (ODbL)' : 'modeled'),
-    }))
+    let m
+    try {
+      m = new maplibregl.Map({
+        container: el.current,
+        attributionControl: false,
+        style: {
+          version: 8,
+          sources: {},
+          layers: [
+            { id: 'bg', type: 'background', paint: { 'background-color': isLive ? '#edf2f5' : '#e1e9e3' } },
+          ],
+        },
+      })
+    } catch {
+      setMapFailed(true)
+      return
+    }
+    if (isLive) m.addControl(new maplibregl.ScaleControl({ unit: 'imperial', maxWidth: 90 }))
+    const controller = new AbortController()
+    const { signal } = controller
     m.addControl(new maplibregl.NavigationControl({ showCompass: false }))
-    map.current = m
+    m.on('error', (event) => {
+      if (event.sourceId === 'osm') setTileError(true)
+    })
     m.on('load', () => {
-      m.addSource('river', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } })
-      m.addLayer({ id: 'river', type: 'line', source: 'river',
-        paint: { 'line-color': '#1d4ed8', 'line-width': 7, 'line-opacity': 0.55,
-                 'line-blur': 2 } })
-      m.addSource('edges', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } })
-      m.addLayer({ id: 'edges', type: 'line', source: 'edges',
-        paint: { 'line-color': ['get', 'color'], 'line-width': 3.2 } })
-      m.addSource('route', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } })
-      m.addLayer({ id: 'route', type: 'line', source: 'route',
-        paint: { 'line-color': '#7dd3fc', 'line-width': 5, 'line-dasharray': [1.4, 1.1] } })
-      setReady(true)
+      addLayers(m, region)
+      setMap(m)
+      // This saved OSM network gives context only. Routing uses the modeled
+      // links in the region bundle, never every street in the background.
+      if (region.id === 'erwin_tn')
+        fetch(roadGraphUrl, { signal })
+          .then((response) => response.json())
+          .then((graph) => {
+            if (!signal.aborted) m.getSource('streets').setData(lines(graph.edges.map((e) => e.geometry)))
+          })
+          .catch(() => {
+            if (!signal.aborted) setStreetError(true)
+          })
     })
-    // fit region
-    const pts = [
-      ...Object.values(region.nodes).map((n) => [n.lon, n.lat]),
-      ...Object.values(region.impacts).filter((i) => i.lon).map((i) => [i.lon, i.lat]),
-    ]
-    if (pts.length) {
-      const lons = pts.map((p) => p[0]), lats = pts.map((p) => p[1])
-      m.fitBounds([[Math.min(...lons), Math.min(...lats)],
-                   [Math.max(...lons), Math.max(...lats)]], { padding: 60, duration: 0 })
+    const observer = new ResizeObserver(() => {
+      m.resize()
+      fitArea(m, region)
+    })
+    observer.observe(el.current)
+    fitArea(m, region)
+    return () => {
+      observer.disconnect()
+      controller.abort()
+      m.remove()
     }
-    return () => { setReady(false); m.remove() }
-  }, [region.id])
+  }, [region, isLive])
 
-  // optional OSM raster basemap (needs network; off by default for determinism)
   useEffect(() => {
-    const m = map.current
-    if (!m || !ready) return
-    if (osm && !m.getSource('osm')) {
-      m.addSource('osm', { type: 'raster',
+    if (!map) return
+    if (tiles && !map.getSource('osm')) {
+      map.addSource('osm', {
+        type: 'raster',
         tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
-        tileSize: 256, attribution: '© OpenStreetMap contributors' })
-      m.addLayer({ id: 'osm', type: 'raster', source: 'osm',
-        paint: { 'raster-opacity': 0.42, 'raster-saturation': -0.7 } }, 'river')
-    } else if (!osm && m.getSource('osm')) {
-      m.removeLayer('osm'); m.removeSource('osm')
+        tileSize: 256,
+      })
+      map.addLayer(
+        {
+          id: 'osm',
+          type: 'raster',
+          source: 'osm',
+          paint: { 'raster-saturation': -0.65, 'raster-contrast': -0.12 },
+        },
+        'streets',
+      )
+    } else if (!tiles && map.getSource('osm')) {
+      map.removeLayer('osm')
+      map.removeSource('osm')
     }
-  }, [osm, ready])
+    map.setLayoutProperty('streets', 'visibility', tiles ? 'none' : 'visible')
+  }, [tiles, map])
 
-  // data + status refresh
   useEffect(() => {
-    const m = map.current
-    if (!m || !ready || !actions) return
+    if (map) map.getSource('outline').setData(plottedLinks(region, actions.cards))
+  }, [map, region, actions])
 
-    // river
-    if (region.river_path?.length) {
-      m.getSource('river').setData({ type: 'Feature',
-        geometry: { type: 'LineString', coordinates: region.river_path } })
-    }
-    // edges colored by their gating impact point's severity
-    const sevByRp = {}
-    for (const c of actions.cards || []) sevByRp[c.id] = c.sev || c.status
-    const feats = (region.edges || []).map((e) => {
-      const f = edgeFeature(region, e)
-      const sev = e.rp ? sevByRp[e.rp] : null
-      f.properties.color = sev ? (SEV_COLOR[sev] || '#334155')
-        : (e.rp ? '#334155' : '#33415588')
-      return f
-    })
-    m.getSource('edges').setData({ type: 'FeatureCollection', features: feats })
+  useEffect(() => {
+    if (map) map.getSource('path').setData(route?.length ? lines([route]) : collection())
+  }, [map, route])
 
-    // route highlight
-    m.getSource('route').setData(route?.length
-      ? { type: 'Feature', geometry: { type: 'LineString', coordinates: route } }
-      : { type: 'FeatureCollection', features: [] })
-
-    // markers
-    markers.current.forEach((mk) => mk.remove())
-    markers.current = []
-    const add = (lon, lat, node, onClick, title) => {
-      node.title = title || ''
-      if (onClick) node.onclick = onClick
-      const mk = new maplibregl.Marker({ element: node }).setLngLat([lon, lat]).addTo(m)
-      markers.current.push(mk)
-    }
-    // impact points
-    for (const c of actions.cards || []) {
-      const rp = region.impacts[c.id]
-      if (!rp) continue
-      const lon = rp.lon ?? region.nodes[rp.node]?.lon
-      const lat = rp.lat ?? region.nodes[rp.node]?.lat
-      if (lon == null) continue
-      const d = document.createElement('div')
-      d.className = 'mkdot'
-      d.style.background = SEV_COLOR[c.sev || c.status] || '#64748b'
-      if (selected?.id === c.id) d.style.outline = '2px solid #7dd3fc'
-      add(lon, lat, d, () => onSelect(c), c.title)
-    }
-    // facilities + gauges (replay regions)
-    for (const [key, n] of Object.entries(region.nodes)) {
-      const st = FAC_STYLE[n.type]
-      if (!st) continue
-      const d = document.createElement('div')
-      d.className = 'mk'
-      d.textContent = st.txt
-      d.style.background = st.bg; d.style.borderColor = st.bd; d.style.color = st.bd
-      const facCard = (actions.cards || []).find((c) => c.fac_node === key)
-      add(n.lon, n.lat, d, facCard ? () => onSelect(facCard) : null, n.label)
-    }
-    for (const [gid, g] of Object.entries(region.gauges)) {
-      if (g.lat == null) continue
-      const d = document.createElement('div')
-      d.className = 'mk round'
-      d.textContent = '▲'
-      d.style.background = '#082f49'; d.style.borderColor = '#38bdf8'; d.style.color = '#38bdf8'
-      add(g.lon, g.lat, d, null, g.name)
-    }
-  }, [region, actions, selected, route, ready, onSelect])
+  if (mapFailed)
+    return (
+      <p role="status" className="map-fallback">
+        This browser cannot draw the WebGL map. The impact list, evidence and data tables remain available.
+      </p>
+    )
 
   return (
     <>
       <div ref={el} className="map" />
-      <div className="geomnote">{region.geometry_status}</div>
-      <div className="legend">
-        <div className="row"><button className="btn" style={{ fontSize: 11, padding: '2px 8px' }}
-          onClick={() => setOsm(!osm)}>{osm ? 'Hide' : 'Show'} OSM basemap</button></div>
-        {['flooded', 'unsafe', 'watch', 'open'].map((s) => (
-          <div className="row" key={s}>
-            <span className="dot" style={{ background: SEV_COLOR[s] }} />
-            {s === 'flooded' ? 'Flooded / flooding now' : s === 'unsafe'
-              ? 'Likely unsafe within view' : s === 'watch' ? 'Watch (≤24h)' : 'Open'}
+      {map && (
+        <>
+          <Markers map={map} region={region} cards={actions.cards} selected={selected} onSelect={onSelect} />
+          {isLive && (
+            <div className="route-summary">
+              <strong>Surveyed impact points</strong>
+              <span>Gauge ▲ · Monroe Lake, Indiana</span>
+              <span>Zoom in to separate nearby points.</span>
+            </div>
+          )}
+          <div className="map-tools">
+            {!isLive && <button onClick={() => fitArea(map, region)}>Impact area</button>}
+            <button onClick={() => fitArea(map, region, true)}>Full region</button>
+            <button
+              aria-pressed={tiles}
+              onClick={() => {
+                setTileError(false)
+                setTiles(!tiles)
+              }}
+            >
+              Online basemap
+            </button>
           </div>
-        ))}
-      </div>
+          <details className="legend" open={el.current.clientWidth > 650 && el.current.clientHeight > 500}>
+            <summary>Map key</summary>
+            {Object.entries(isLive ? OBS_STATUS : MAP_KEY).map(([key, label]) => (
+              <div key={key}>
+                <span className="dot" style={{ background: SEV_COLOR[key] }} />
+                {label}
+              </div>
+            ))}
+            {!isLive && (
+              <div>
+                <b>▲</b> Gauge · H Hospital
+              </div>
+            )}
+          </details>
+          {((tiles && tileError) || (!tiles && streetError)) && (
+            <span role="status" className="map-error">
+              Background roads unavailable. Impact markers still work.
+            </span>
+          )}
+          <div className="attribution">
+            {isLive ? 'USGS · NOAA/NWS' : 'Modeled links · No navigation'}
+            {(!isLive || tiles) && (
+              <>
+                {' '}
+                ·{' '}
+                <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
+                  © OpenStreetMap contributors
+                </a>
+              </>
+            )}
+          </div>
+        </>
+      )}
     </>
   )
 }

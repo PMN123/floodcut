@@ -1,4 +1,4 @@
--- FloodCut PostGIS schema (production backend).
+-- FloodCut optional PostGIS storage.
 -- Apply with: make db-init   (psql -f api/db/schema.sql)
 
 CREATE EXTENSION IF NOT EXISTS postgis;
@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS impacts (
   region_id  text NOT NULL REFERENCES regions(id) ON DELETE CASCADE,
   key        text NOT NULL,
   gauge_key  text NOT NULL,
-  thr        double precision NOT NULL,   -- surveyed threshold (ft)
+  thr        double precision NOT NULL,   -- modeled or published threshold (ft)
   kind       text,
   confidence text,
   title      text,

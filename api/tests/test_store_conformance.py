@@ -1,8 +1,7 @@
-"""Store conformance suite — the SAME tests run against LocalStore and PostGISStore.
+"""SQLite and PostGIS share the same storage tests.
 
-LocalStore runs everywhere. PostGISStore runs when DATABASE_URL is set
-(docker compose up -d db && make db-init on the Mac), validating the
-production PostGIS path with identical semantics.
+LocalStore runs everywhere. Set FLOODCUT_TEST_DATABASE_URL only for an
+initialized, disposable PostGIS database. These tests modify its tables.
 """
 import json
 import os
@@ -18,16 +17,18 @@ BUNDLES = os.path.abspath(os.path.join(HERE, "..", "..", "data", "regions"))
 
 def _stores():
     stores = [pytest.param(lambda: LocalStore(":memory:"), id="local")]
-    if os.environ.get("DATABASE_URL"):
+    if os.environ.get("FLOODCUT_TEST_DATABASE_URL"):
         from floodcut.store.postgis import PostGISStore
         stores.append(pytest.param(
-            lambda: PostGISStore(os.environ["DATABASE_URL"]), id="postgis"))
+            lambda: PostGISStore(os.environ["FLOODCUT_TEST_DATABASE_URL"]), id="postgis"))
     return stores
 
 
 @pytest.fixture(params=_stores())
 def store(request):
-    return request.param()
+    candidate = request.param()
+    yield candidate
+    candidate.close()
 
 
 def test_region_bundles_are_valid():
@@ -37,6 +38,11 @@ def test_region_bundles_are_valid():
             with open(p) as f:
                 doc = json.load(f)
             assert validate_region(doc) == [], rid
+            for point in doc["impacts"].values():
+                assert set(point["sources"]) <= doc["sources"].keys()
+                if doc["mode"] == "replay":
+                    assert "rtfi" not in point["sources"]
+                    assert "surveyed" not in point["thr_type"].lower()
 
 
 def test_seed_and_get(store):
@@ -78,3 +84,26 @@ def test_source_runs_freshness(store):
     runs = store.source_runs()
     assert runs[0]["source"] == "usgs_iv" and runs[0]["status"] == "fallback"
     assert runs[1]["detail"]["points"] == 19
+
+
+def test_observation_uses_measurement_time_not_arrival_order(store):
+    store.seed_from_bundles(BUNDLES)
+    store.save_observation('erwin_tn', 'ordering_test', 10, '2026-09-25T14:00:00Z', 'usgs_iv')
+    store.save_observation('erwin_tn', 'ordering_test', 4, '2026-09-25T08:00:00-04:00', 'nwps_observed')
+    result = store.latest_observations('erwin_tn')['ordering_test']
+    assert result['value'] == 10
+    assert result['source'] == 'usgs_iv'
+
+
+def test_undated_fallback_does_not_hide_measured_height(store):
+    store.save_observation("monroe_in", "fallback_test", 550, "2026-07-14T20:58:13Z", "rtfi_fallback")
+    store.save_observation("monroe_in", "fallback_test", 547.67, "2026-07-14T19:25:00Z", "nwps_observed")
+    result = store.latest_observations("monroe_in")["fallback_test"]
+    assert result["value"] == 547.67 and result["source"] == "nwps_observed"
+
+
+def test_forecast_uses_issue_time_not_arrival_order(store):
+    store.seed_from_bundles(BUNDLES)
+    store.save_forecast('erwin_tn', 'ordering_test', '2026-09-25T14:00:00Z', [{'primary': 10}])
+    store.save_forecast('erwin_tn', 'ordering_test', '2026-09-25T08:00:00-04:00', [{'primary': 4}])
+    assert store.latest_forecast('erwin_tn', 'ordering_test')['series'][0]['primary'] == 10

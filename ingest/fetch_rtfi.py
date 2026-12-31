@@ -1,12 +1,7 @@
-"""USGS Real-Time Flood Impact worker — the novelty anchor.
+"""USGS Real-Time Flood Impact reference points.
 
-Fetches /referencepoints/flooding (currently-flooding reference points), saves
-raw, and:
-  1. records freshness,
-  2. provides the gauge-height fallback for reservoir gauges whose IV series
-     is empty (recorded as source 'rtfi_fallback'),
-  3. reports flooding points per region (matched by gauge usgs_site) so live
-     regions can badge genuinely-flooding impacts.
+RTFI carries a gauge height but no measurement timestamp. Store its retrieval
+time as provenance and expose the height only as a fallback.
 
 Usage:
   python ingest/fetch_rtfi.py
@@ -15,8 +10,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
-
-from common import fetch_json, get_store, now_iso, save_raw_file, load_json_file
+from common import get_payload, get_store, now_iso, stage_in_feet, timestamp
 
 RTFI_FLOODING_URL = "https://api.waterdata.usgs.gov/rtfi-api/referencepoints/flooding"
 
@@ -27,23 +21,22 @@ def normalize(points: list[dict]) -> list[dict]:
         "nws_id": p.get("nws_id"), "nwis_id": p.get("nwis_id"),
         "rp_name": p.get("rp_name"), "lat": p.get("latitude"), "lon": p.get("longitude"),
         "threshold": p.get("rp_elevation"), "unit": p.get("unit"),
-        "gage_height": p.get("gage_height"), "is_flooding": p.get("is_flooding"),
+        "gage_height": stage_in_feet(p.get("gage_height"), p.get("unit")),
+        "is_flooding": p.get("is_flooding"),
         "statement": (p.get("description") or "").replace("\n", " "),
     } for p in points if p.get("active")]
 
 
 def run(from_file: str | None = None) -> dict:
     store = get_store()
-    fetched = now_iso()
     try:
-        payload = load_json_file(from_file) if from_file else fetch_json(RTFI_FLOODING_URL)
+        payload, fetched = get_payload(RTFI_FLOODING_URL, "rtfi", "rtfi_flooding", from_file, store)
+        if not isinstance(payload, list):
+            raise ValueError("RTFI snapshot requires a list of reference points")
+        points = normalize(payload)
     except Exception as e:
-        store.record_source_run("rtfi", "error", fetched, {"error": str(e)})
+        store.record_source_run("rtfi", "error", now_iso(), {"error": str(e)})
         raise
-    if not from_file:
-        save_raw_file("rtfi_flooding", RTFI_FLOODING_URL, payload, fetched)
-        store.save_raw("rtfi", fetched, RTFI_FLOODING_URL, payload)
-    points = normalize(payload)
     store.record_source_run("rtfi", "ok", fetched, {"flooding_points": len(points)})
 
     # gauge-height fallback for regions whose IV series is empty
@@ -57,7 +50,11 @@ def run(from_file: str | None = None) -> dict:
         obs = store.latest_observations(r["id"])
         for gkey, g in region["gauges"].items():
             site = g.get("usgs_site")
-            if site and site in by_site and gkey not in obs:
+            previous = obs.get(gkey)
+            if previous and previous["source"] != "rtfi_fallback":
+                continue  # An undated height must never displace a measured reading.
+            old_time = timestamp(previous["ts"]) if previous else None
+            if site in by_site and (old_time is None or timestamp(fetched) > old_time):
                 store.save_observation(r["id"], gkey, by_site[site], fetched,
                                        "rtfi_fallback")
                 fallbacks += 1

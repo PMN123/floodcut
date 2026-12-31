@@ -1,13 +1,24 @@
 {
   "id": "monroe_in",
-  "name": "Monroe Lake / Monroe County, IN — live RTFI proof",
+  "name": "Monroe Lake / Monroe County, IN",
   "mode": "live",
-  "scenario": "Live-proof region: the densest currently-flooding RTFI cluster at region-lock time (12 reference points on Monroe Lake, gauge USGS 03372400 / NWS MONI3, OHRFC). Demonstrates genuine RTFI -> gauge -> impact status on a refresh loop with real timestamps.",
-  "integrity_banner": "LIVE — real USGS RTFI reference points and thresholds, updating on a refresh loop. Status = live gauge/pool height vs surveyed threshold. Timestamps shown are real fetch times.",
-  "geometry_status": "real point coordinates from RTFI; road context via ingest/fetch_osm.py",
+  "scenario": "Compare one lake level against 12 USGS reference elevations. The July 14, 2026 example uses a saved NWS observation. The latest view reads the local store.",
+  "integrity_banner": "STORED DATA \u00b7 Check the measurement time. A threshold crossing alone cannot establish that a road closed.",
+  "geometry_status": "Reference points from USGS RTFI. No road network is modeled here.",
   "clock_base_minutes": 720,
-  "horizons": [0, 3, 6, 12, 24],
-  "bbox": [38.95, -86.55, 39.20, -86.35],
+  "horizons": [
+    0,
+    3,
+    6,
+    12,
+    24
+  ],
+  "bbox": [
+    38.95,
+    -86.55,
+    39.2,
+    -86.35
+  ],
   "ems_origin": null,
   "iso_facilities": [],
   "community_nodes": [],
@@ -17,79 +28,293 @@
       "usgs_site": "03372400",
       "nws_lid": "MONI3",
       "name": "Monroe Lake near Harrodsburg, IN (pool elevation)",
-      "lat": 39.0622, "lon": -86.4519,
-      "series": [550.69, 550.69, 550.69, 550.69, 550.69],
-      "series_status": "live — flat placeholder series replaced by ingested observations at runtime",
-      "flood_stage": {"action": 538, "minor": 543, "moderate": 546, "major": 549},
-      "flood_stage_source": "derived from RTFI reference-point elevations (bands); official pool tiers via NWPS MONI3",
+      "lat": 39.007222222222,
+      "lon": -86.513333333333,
+      "series": [
+        550.69,
+        550.69,
+        550.69,
+        550.69,
+        550.69
+      ],
+      "series_status": "Unused template values from the July 4 RTFI capture. Measurements and forecasts come from separate records.",
+      "flood_stage": {
+        "action": 538,
+        "minor": 543,
+        "moderate": 546,
+        "major": 549
+      },
+      "flood_stage_source": "Illustrative bands only. The comparison uses each RTFI elevation separately, independent of NWPS flood categories.",
       "inject_factor": 1.0,
-      "refresh": "15 min", "owner": "U.S. Geological Survey / USACE"
+      "refresh": "Optional 15-minute worker",
+      "owner": "USGS / NWS",
+      "location_source": "NWS MONI3 gauge metadata from the July 14, 2026 NWPS snapshot"
     }
   },
   "nodes": {},
   "edges": [],
   "impacts": {
-    "RTFI_15617": {"gauge": "moni", "thr": 544.0, "kind": "crossing", "confidence": "High", "lat": 39.098417, "lon": -86.464647,
-      "title": "Stipp Road closed", "jurisdiction": "Monroe County, IN", "rtfi_id": 15617, "rp_name": "ROAD3",
+    "RTFI_15617": {
+      "gauge": "moni",
+      "thr": 544.0,
+      "kind": "crossing",
+      "confidence": "High",
+      "lat": 39.098417,
+      "lon": -86.464647,
+      "title": "Stipp Road closed",
+      "jurisdiction": "Monroe County, IN",
+      "rtfi_id": 15617,
+      "rp_name": "ROAD3",
       "consequence": "NWS impact statement (OHRFC / MONI3): \"Stipp road closed.\"",
-      "seg": "Stipp Rd", "sources": ["moni", "rtfi"], "thr_type": "Surveyed RTFI threshold (real)"},
-    "RTFI_15623": {"gauge": "moni", "thr": 544.0, "kind": "crossing", "confidence": "High", "lat": 39.138922, "lon": -86.40049,
-      "title": "Friendship Road closed", "jurisdiction": "Monroe County, IN", "rtfi_id": 15623, "rp_name": "ROAD2",
+      "seg": "Stipp Rd",
+      "sources": [
+        "moni",
+        "rtfi"
+      ],
+      "thr_type": "USGS RTFI reference elevation from July 4, 2026"
+    },
+    "RTFI_15623": {
+      "gauge": "moni",
+      "thr": 544.0,
+      "kind": "crossing",
+      "confidence": "High",
+      "lat": 39.138922,
+      "lon": -86.40049,
+      "title": "Friendship Road closed",
+      "jurisdiction": "Monroe County, IN",
+      "rtfi_id": 15623,
+      "rp_name": "ROAD2",
       "consequence": "NWS impact statement (OHRFC / MONI3): \"Friendship road closed.\"",
-      "seg": "Friendship Rd", "sources": ["moni", "rtfi"], "thr_type": "Surveyed RTFI threshold (real)"},
-    "RTFI_15627": {"gauge": "moni", "thr": 543.0, "kind": "crossing", "confidence": "High", "lat": 39.131973, "lon": -86.389079,
-      "title": "McGowan Road to Northfork beach flooded", "jurisdiction": "Monroe County, IN", "rtfi_id": 15627, "rp_name": "ROAD",
+      "seg": "Friendship Rd",
+      "sources": [
+        "moni",
+        "rtfi"
+      ],
+      "thr_type": "USGS RTFI reference elevation from July 4, 2026"
+    },
+    "RTFI_15627": {
+      "gauge": "moni",
+      "thr": 543.0,
+      "kind": "crossing",
+      "confidence": "High",
+      "lat": 39.131973,
+      "lon": -86.389079,
+      "title": "McGowan Road to Northfork beach flooded",
+      "jurisdiction": "Monroe County, IN",
+      "rtfi_id": 15627,
+      "rp_name": "ROAD",
       "consequence": "NWS impact statement (OHRFC / MONI3): \"McGowan road to Northfork beach flooded.\"",
-      "seg": "McGowan Rd", "sources": ["moni", "rtfi"], "thr_type": "Surveyed RTFI threshold (real)"},
-    "RTFI_15612": {"gauge": "moni", "thr": 544.0, "kind": "crossing", "confidence": "High", "lat": 39.107425, "lon": -86.462056,
-      "title": "Upper end of Moores Creek Road closed", "jurisdiction": "Monroe County, IN", "rtfi_id": 15612, "rp_name": "ROAD4",
+      "seg": "McGowan Rd",
+      "sources": [
+        "moni",
+        "rtfi"
+      ],
+      "thr_type": "USGS RTFI reference elevation from July 4, 2026"
+    },
+    "RTFI_15612": {
+      "gauge": "moni",
+      "thr": 544.0,
+      "kind": "crossing",
+      "confidence": "High",
+      "lat": 39.107425,
+      "lon": -86.462056,
+      "title": "Upper end of Moores Creek Road closed",
+      "jurisdiction": "Monroe County, IN",
+      "rtfi_id": 15612,
+      "rp_name": "ROAD4",
       "consequence": "NWS impact statement (OHRFC / MONI3): \"Upper end of Moores Creek road closed.\"",
-      "seg": "Moores Creek Rd", "sources": ["moni", "rtfi"], "thr_type": "Surveyed RTFI threshold (real)"},
-    "RTFI_15620": {"gauge": "moni", "thr": 549.0, "kind": "crossing", "confidence": "High", "lat": 39.04575, "lon": -86.47977,
-      "title": "North fork of Cleve Butcher Road flooded", "jurisdiction": "Monroe County, IN", "rtfi_id": 15620, "rp_name": "ROAD6",
+      "seg": "Moores Creek Rd",
+      "sources": [
+        "moni",
+        "rtfi"
+      ],
+      "thr_type": "USGS RTFI reference elevation from July 4, 2026"
+    },
+    "RTFI_15620": {
+      "gauge": "moni",
+      "thr": 549.0,
+      "kind": "crossing",
+      "confidence": "High",
+      "lat": 39.04575,
+      "lon": -86.47977,
+      "title": "North fork of Cleve Butcher Road flooded",
+      "jurisdiction": "Monroe County, IN",
+      "rtfi_id": 15620,
+      "rp_name": "ROAD6",
       "consequence": "NWS impact statement (OHRFC / MONI3): \"North fork of Cleve Butcher Road flooded.\"",
-      "seg": "Cleve Butcher Rd", "sources": ["moni", "rtfi"], "thr_type": "Surveyed RTFI threshold (real)"},
-    "RTFI_15618": {"gauge": "moni", "thr": 548.0, "kind": "crossing", "confidence": "High", "lat": 39.081037, "lon": -86.430898,
-      "title": "Approach road to Paynetown docks flooded", "jurisdiction": "Monroe County, IN", "rtfi_id": 15618, "rp_name": "ROAD5",
+      "seg": "Cleve Butcher Rd",
+      "sources": [
+        "moni",
+        "rtfi"
+      ],
+      "thr_type": "USGS RTFI reference elevation from July 4, 2026"
+    },
+    "RTFI_15618": {
+      "gauge": "moni",
+      "thr": 548.0,
+      "kind": "crossing",
+      "confidence": "High",
+      "lat": 39.081037,
+      "lon": -86.430898,
+      "title": "Approach road to Paynetown docks flooded",
+      "jurisdiction": "Monroe County, IN",
+      "rtfi_id": 15618,
+      "rp_name": "ROAD5",
       "consequence": "NWS impact statement (OHRFC / MONI3): \"Approach road to Paynetown docks flooded.\"",
-      "seg": "Paynetown approach", "sources": ["moni", "rtfi"], "thr_type": "Surveyed RTFI threshold (real)"},
-    "RTFI_15624": {"gauge": "moni", "thr": 546.0, "kind": "facility", "confidence": "High", "lat": 39.082077, "lon": -86.440459,
-      "title": "Paynetown ramp closed", "jurisdiction": "Monroe County, IN", "rtfi_id": 15624, "rp_name": "RAMP4",
+      "seg": "Paynetown approach",
+      "sources": [
+        "moni",
+        "rtfi"
+      ],
+      "thr_type": "USGS RTFI reference elevation from July 4, 2026"
+    },
+    "RTFI_15624": {
+      "gauge": "moni",
+      "thr": 546.0,
+      "kind": "facility",
+      "confidence": "High",
+      "lat": 39.082077,
+      "lon": -86.440459,
+      "title": "Paynetown ramp closed",
+      "jurisdiction": "Monroe County, IN",
+      "rtfi_id": 15624,
+      "rp_name": "RAMP4",
       "consequence": "NWS impact statement (OHRFC / MONI3): \"Paynetown ramp closed.\"",
-      "seg": "Paynetown SRA", "sources": ["moni", "rtfi"], "thr_type": "Surveyed RTFI threshold (real)"},
-    "RTFI_15625": {"gauge": "moni", "thr": 546.0, "kind": "facility", "confidence": "High", "lat": 39.068711, "lon": -86.409182,
-      "title": "Cutright ramp closed", "jurisdiction": "Monroe County, IN", "rtfi_id": 15625, "rp_name": "RAMP3",
+      "seg": "Paynetown SRA",
+      "sources": [
+        "moni",
+        "rtfi"
+      ],
+      "thr_type": "USGS RTFI reference elevation from July 4, 2026"
+    },
+    "RTFI_15625": {
+      "gauge": "moni",
+      "thr": 546.0,
+      "kind": "facility",
+      "confidence": "High",
+      "lat": 39.068711,
+      "lon": -86.409182,
+      "title": "Cutright ramp closed",
+      "jurisdiction": "Monroe County, IN",
+      "rtfi_id": 15625,
+      "rp_name": "RAMP3",
       "consequence": "NWS impact statement (OHRFC / MONI3): \"Cutright ramp closed.\"",
-      "seg": "Cutright SRA", "sources": ["moni", "rtfi"], "thr_type": "Surveyed RTFI threshold (real)"},
-    "RTFI_15622": {"gauge": "moni", "thr": 546.0, "kind": "facility", "confidence": "High", "lat": 39.011216, "lon": -86.486088,
-      "title": "Fairfax ramp closed", "jurisdiction": "Monroe County, IN", "rtfi_id": 15622, "rp_name": "RAMP2",
+      "seg": "Cutright SRA",
+      "sources": [
+        "moni",
+        "rtfi"
+      ],
+      "thr_type": "USGS RTFI reference elevation from July 4, 2026"
+    },
+    "RTFI_15622": {
+      "gauge": "moni",
+      "thr": 546.0,
+      "kind": "facility",
+      "confidence": "High",
+      "lat": 39.011216,
+      "lon": -86.486088,
+      "title": "Fairfax ramp closed",
+      "jurisdiction": "Monroe County, IN",
+      "rtfi_id": 15622,
+      "rp_name": "RAMP2",
       "consequence": "NWS impact statement (OHRFC / MONI3): \"Fairfax ramp closed.\"",
-      "seg": "Fairfax SRA", "sources": ["moni", "rtfi"], "thr_type": "Surveyed RTFI threshold (real)"},
-    "RTFI_15614": {"gauge": "moni", "thr": 545.0, "kind": "facility", "confidence": "High", "lat": 39.017433, "lon": -86.460546,
-      "title": "Hardin Ridge beach closed", "jurisdiction": "Monroe County, IN", "rtfi_id": 15614, "rp_name": "BEACH 3",
+      "seg": "Fairfax SRA",
+      "sources": [
+        "moni",
+        "rtfi"
+      ],
+      "thr_type": "USGS RTFI reference elevation from July 4, 2026"
+    },
+    "RTFI_15614": {
+      "gauge": "moni",
+      "thr": 545.0,
+      "kind": "facility",
+      "confidence": "High",
+      "lat": 39.017433,
+      "lon": -86.460546,
+      "title": "Hardin Ridge beach closed",
+      "jurisdiction": "Monroe County, IN",
+      "rtfi_id": 15614,
+      "rp_name": "BEACH 3",
       "consequence": "NWS impact statement (OHRFC / MONI3): \"Hardin Ridge beach closed.\"",
-      "seg": "Hardin Ridge", "sources": ["moni", "rtfi"], "thr_type": "Surveyed RTFI threshold (real)"},
-    "RTFI_15615": {"gauge": "moni", "thr": 543.0, "kind": "facility", "confidence": "High", "lat": 39.080481, "lon": -86.430761,
-      "title": "Paynetown beach flooded", "jurisdiction": "Monroe County, IN", "rtfi_id": 15615, "rp_name": "BEACH",
+      "seg": "Hardin Ridge",
+      "sources": [
+        "moni",
+        "rtfi"
+      ],
+      "thr_type": "USGS RTFI reference elevation from July 4, 2026"
+    },
+    "RTFI_15615": {
+      "gauge": "moni",
+      "thr": 543.0,
+      "kind": "facility",
+      "confidence": "High",
+      "lat": 39.080481,
+      "lon": -86.430761,
+      "title": "Paynetown beach flooded",
+      "jurisdiction": "Monroe County, IN",
+      "rtfi_id": 15615,
+      "rp_name": "BEACH",
       "consequence": "NWS impact statement (OHRFC / MONI3): \"Paynetown beach flooded.\"",
-      "seg": "Paynetown SRA", "sources": ["moni", "rtfi"], "thr_type": "Surveyed RTFI threshold (real)"},
-    "RTFI_15616": {"gauge": "moni", "thr": 545.0, "kind": "facility", "confidence": "High", "lat": 39.023031, "lon": -86.481532,
-      "title": "Fairfax beach closed", "jurisdiction": "Monroe County, IN", "rtfi_id": 15616, "rp_name": "BEACH 2",
+      "seg": "Paynetown SRA",
+      "sources": [
+        "moni",
+        "rtfi"
+      ],
+      "thr_type": "USGS RTFI reference elevation from July 4, 2026"
+    },
+    "RTFI_15616": {
+      "gauge": "moni",
+      "thr": 545.0,
+      "kind": "facility",
+      "confidence": "High",
+      "lat": 39.023031,
+      "lon": -86.481532,
+      "title": "Fairfax beach closed",
+      "jurisdiction": "Monroe County, IN",
+      "rtfi_id": 15616,
+      "rp_name": "BEACH 2",
       "consequence": "NWS impact statement (OHRFC / MONI3): \"Fairfax beach closed.\"",
-      "seg": "Fairfax SRA", "sources": ["moni", "rtfi"], "thr_type": "Surveyed RTFI threshold (real)"}
+      "seg": "Fairfax SRA",
+      "sources": [
+        "moni",
+        "rtfi"
+      ],
+      "thr_type": "USGS RTFI reference elevation from July 4, 2026"
+    }
   },
   "facilities": [],
   "river_path": [],
   "sources": {
-    "moni": {"label": "USGS 03372400 / NWS MONI3 — Monroe Lake pool", "owner": "U.S. Geological Survey / USACE",
-             "url": "https://api.water.noaa.gov/nwps/v1/gauges/MONI3", "refresh": "15 min",
-             "method": "USGS IV REST; falls back to RTFI embedded gage_height when IV series is empty (reservoir parameter quirk, documented in data/raw)",
-             "fields": "Pool elevation (ft)", "license": "Public domain", "kind": "observed/live"},
-    "rtfi": {"label": "USGS Real-Time Flood Impact reference points", "owner": "U.S. Geological Survey",
-             "url": "https://api.waterdata.usgs.gov/rtfi-api/docs", "refresh": "15-60 min", "method": "RTFI REST /referencepoints/flooding",
-             "fields": "Impact location, surveyed threshold, is_flooding, current gage height", "license": "Public domain (USGS). Provisional.", "kind": "observed/live"},
-    "osm": {"label": "OpenStreetMap road context", "owner": "OpenStreetMap contributors",
-            "url": "https://www.openstreetmap.org/", "refresh": "static", "method": "Overpass extract (ingest/fetch_osm.py)",
-            "fields": "Road context around lake reference points", "license": "ODbL", "kind": "static"}
+    "moni": {
+      "label": "Monroe Lake pool \u00b7 MONI3 / USGS 03372400",
+      "owner": "NOAA / National Weather Service",
+      "url": "https://api.water.noaa.gov/nwps/v1/gauges/MONI3",
+      "refresh": "Recorded or locally refreshed",
+      "method": "NWPS observation and optional forecast series",
+      "fields": "Pool elevation and measurement time",
+      "license": "Public domain",
+      "kind": "Gauge data"
+    },
+    "rtfi": {
+      "label": "USGS Real-Time Flood Impact reference points",
+      "owner": "U.S. Geological Survey",
+      "url": "https://api.waterdata.usgs.gov/rtfi-api/referencepoints/flooding",
+      "refresh": "July 4 snapshot",
+      "method": "Fixed thresholds matched by USGS gauge and reference ID",
+      "fields": "Location and reference elevation. RTFI heights lack measurement times.",
+      "license": "Public domain (USGS). Provisional.",
+      "kind": "Reference points"
+    },
+    "usgs": {
+      "label": "USGS 03372400 \u00b7 Monroe Lake",
+      "owner": "U.S. Geological Survey",
+      "url": "https://waterdata.usgs.gov/monitoring-location/03372400/",
+      "refresh": "Optional 15-minute worker",
+      "method": "USGS Instantaneous Values",
+      "fields": "Dated height when available",
+      "license": "USGS provisional data",
+      "kind": "Optional observation"
+    }
   }
 }

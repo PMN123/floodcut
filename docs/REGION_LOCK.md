@@ -1,46 +1,55 @@
-# Region lock decision — 2026-07-04 (M0 exit)
+# Why Erwin and Monroe Lake?
 
-Per `PHASE3_PLAN.md` §7, FloodCut ships two regions. Both are now **locked**.
+Erwin tests how a road network loses connectivity. Monroe Lake tests how
+a dated observation compares with published impact elevations. The regions
+answer different questions.
 
-## Narrative region: Erwin / Unicoi County, TN (`erwin_tn`)
+## Erwin, Tennessee
 
-Unchanged from the plan — the Hurricane Helene 2024 Nolichucky flood and the Unicoi County
-Hospital evacuation. New in Phase 3: the region is now driven by the **real** gauge and
-**real** NWS threshold data, verified live on 2026-07-04:
+The [saved NWS Embreeville record](../data/raw/2026-07-04_nwps_embt1.json)
+identifies the Nolichucky River gauge as USGS 03465500 / NWS EMBT1.
+High-water marks put the September 27, 2024 Hurricane Helene crest at
+33.88 ft. The file also lists flood categories and 14 stage-based impact
+statements. Those historical references give context for the exercise.
 
-- **USGS 03465500 / NWS EMBT1 "Nolichucky River at Embreeville"** (the accurate label,
-  fixing the Phase 2 known limitation). Live observed 1.26 ft @ 2026-07-04 16:30Z, with an
-  active NWS forecast series (HGIFF) → true forecast time-to-threshold is possible.
-- **Official NWS flood categories:** action 10 / minor 12 / moderate 16 / major 20 ft.
-- **Official record crest: 33.88 ft, 2024-09-27 (Helene)** — established by high-water
-  marks (gauge was destroyed). Prior record 24.0 ft (1901). This replaces the Phase 2
-  demo's "exceeded 30 ft" phrasing with the official number.
-- **14 real NWS impact statements** tied to stages at this gauge (e.g. 17 ft: "Low spots
-  along Hwy 107 between Embreeville and Erwin might flood"; 13 ft: "Portions of AJ Willis
-  Road will flood") — real RTFI-style thresholds for the narrative region, from
-  `api.water.noaa.gov/nwps/v1/gauges/EMBT1` (snapshot in `data/raw/`).
+The [replay](../data/regions/erwin_tn/region.json) uses two illustrative
+hydrographs and a 15-node, 16-link graph. The numbers below come from that
+scenario with no test rise. They do not reconstruct actual closures.
 
-The Helene replay hydrograph and the six scenario impact points (RP1–RP6) remain
-**modeled/illustrative and labeled as such**; the real impact statements above are shown
-alongside them as *observed NWS statements* with provenance.
+| Point | Gauge threshold | Replay clock | Effect on modeled links |
+|---|---:|---:|---|
+| RP1 · River Rd | River 14 ft | 13:45 | Marker only |
+| RP2 · Chestoa Pike | River 19.5 ft | 17:00 | Cuts the eastern approach |
+| RP4 · Spivey Ave | Tributary 9 ft | 17:09 | Cuts two links at the culvert |
+| RP3 · Nolichucky Ave | River 22.5 ft | 19:03 | Cuts the final hospital approach |
+| RP6 · Water plant | River 24 ft | 20:27 | Cuts the local spur |
+| RP5 · US-19W | River 26 ft | 22:21 | Disconnects Riverview and the care center from Station 4 |
 
-## Live-proof region: Monroe Lake / Monroe County, IN (`monroe_in`)
+The scenario has six markers and five closure groups. The plant illustrates
+why the distinction matters. Its own spur closes at 20:27, yet Station 4
+already lost access at 19:03 when the last path through the hospital closed.
 
-Chosen from the RTFI flooding set snapshot taken 2026-07-04 (`data/raw/2026-07-04_rtfi_flooding.json`):
+The [larger road extract](../data/regions/erwin_tn/osm_graph.json) follows
+OpenStreetMap geometry. Connecting the scenario’s illustrative locations to
+nearby intersections changes which alternative routes exist. The
+[benchmark](../benchmarks/README.md) therefore tests that graph independently.
+An experimental `--merge` produces `region.osm.json` for inspection and leaves
+the replay unchanged.
 
-| Candidate | Active flooding points | Notes |
-| --- | --- | --- |
-| **Monroe Lake, IN (03372400 / MONI3)** | **12** | Multiple *road* impacts (Stipp Rd, Friendship Rd, McGowan Rd, Cleve Butcher Rd, Moores Creek Rd, Paynetown approach) + ramps/beaches. Single gauge → simple join. OHRFC/NWS crosswalk present. |
-| Cagles Mill Lake, IN (03358900 / CAGI3) | 2 | Road + facility. Backup. |
-| Patoka Lake, IN (03374498 / PRLI3) | 1 | Beach only. |
-| Boca Res., CA / San Miguel R., CO / Mt Morris, NY | 1–2 each | Non-road or datum-style points. |
+## Monroe Lake, Indiana
 
-**Decision: Monroe County, Indiana** — the densest currently-flooding RTFI cluster, with
-genuine road-closure impacts updating live. The plan anticipated "likely GA/IN"; IN it is.
-Cagles Mill (same OHRFC/WFO IND pipeline) is the fallback if Monroe recedes before filming.
+The [July 4 USGS Real-Time Flood Impact (RTFI) capture](../data/raw/2026-07-04_rtfi_flooding.json)
+contains 12 active reference points for USGS 03372400. Six describe roads or
+approaches, three describe ramps and three describe beaches. Each [stored
+point](../data/regions/monroe_in/region.json) matches a source ID, elevation
+and coordinate pair. The capture includes a height of 550.69 ft without a
+measurement time.
 
-Caveats recorded: Monroe Lake is a reservoir — its stage lives in pool-elevation parameters,
-and `waterservices.usgs.gov/nwis/iv` returned an empty series for 00065/62615 on 2026-07-04.
-The RTFI API itself carries a current `gage_height` per reference point (550.69 ft at
-snapshot), so the ingestion worker uses USGS IV when available and falls back to RTFI's
-embedded gauge height, recording which source fed each observation in `source_runs`.
+For the fixed comparison, [NWS MONI3](../data/raw/2026-07-14_nwps_moni3_2058.json)
+reported **547.67 ft** on July 14, 2026 at 19:25 UTC. The response was retrieved
+at 20:58:13 UTC. Ten elevations were at or below the reading. The gauge’s
+flood category was `no_flooding`. A site-specific threshold and a gauge-wide
+category describe different conditions. Neither establishes road passability.
+
+This view has no road graph. It compares one reading with reference elevations.
+It does not estimate driving times or facility isolation.

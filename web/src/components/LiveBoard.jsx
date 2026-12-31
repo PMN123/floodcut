@@ -1,39 +1,56 @@
 import React from 'react'
 import { SEV_COLOR } from '../api.js'
+import { OBS_STATUS, utc } from '../view.js'
 
-const LABEL = { flooding: 'FLOODING NOW', near: 'NEAR THRESHOLD', open: 'OPEN', unknown: 'NO DATA' }
-
-export default function LiveBoard({ data, selected, onSelect }) {
+export default function LiveBoard({ data, onSelect }) {
+  const recorded = data.mode === 'recorded'
+  const missing = data.cards.every((c) => c.status === 'unknown')
   return (
-    <aside className="board">
-      <h2>Live RTFI reference points — {data.flooding} flooding / {data.count}</h2>
-      {data.cards.map((c) => {
-        const col = SEV_COLOR[c.status]
-        return (
-          <div key={c.id}
-            className={'card' + (selected?.id === c.id ? ' sel' : '')}
-            style={{ borderLeftColor: col }}
-            onClick={() => onSelect(c)}>
-            <div className="row1">
-              <span className="tag" style={{ background: col + '33', color: col }}>
-                {LABEL[c.status]}</span>
+    <>
+      <div className="board-heading">
+        <span className="eyebrow">Monroe Lake · NOAA / USGS</span>
+        <h1>Impact thresholds</h1>
+        <p>
+          {recorded ? 'Recorded levels on 14 July 2026. ' : ''}
+          {data.count} surveyed points. A threshold crossing alone cannot confirm a road closure.
+        </p>
+        {missing && (
+          <p className="notice">
+            No recent reading in the local store. Use the July recording to explore the surveyed thresholds, or
+            run ingestion to retrieve newer observations.
+          </p>
+        )}
+      </div>
+      {data.cards.map((c) => (
+        <button
+          key={c.id}
+          aria-haspopup="dialog"
+          className="card"
+          style={{ '--severity': SEV_COLOR[c.status] }}
+          onClick={() => onSelect(c.id)}
+        >
+          <span className="row1">
+            <span className="tag">{OBS_STATUS[c.status]}</span>
+            {c.status !== 'unknown' && c.margin_ft != null && (
               <span className="ttt">
-                {c.margin_ft != null && (c.margin_ft >= 0 ? `+${c.margin_ft}` : c.margin_ft)} ft
-                <br /><small>vs threshold</small></span>
-            </div>
-            <h3>{c.title}</h3>
-            <p className="cons">{c.consequence}</p>
-            <div className="meta">
-              <span>threshold {c.thr} ft</span><span>·</span>
-              <span>observed {c.observed ?? '—'} ft</span><span>·</span>
-              <span>{c.observed_ts} ({c.observed_source})</span>
-              {c.forecast_crossing && <><span>·</span>
-                <span style={{ color: 'var(--orange)' }}>
-                  forecast crossing {c.forecast_crossing}</span></>}
-            </div>
-          </div>
-        )
-      })}
-    </aside>
+                {c.margin_ft >= 0 ? '+' : ''}
+                {c.margin_ft} ft
+              </span>
+            )}
+          </span>
+          <strong className="card-title">{c.title}</strong>
+          <span className="cons">
+            Threshold {c.thr} ft{c.observed != null && ' · Last reading ' + c.observed + ' ft'}
+          </span>
+          {c.forecast_crossing && <span className="act">Forecast crossing {utc(c.forecast_crossing)}</span>}
+          <span className="meta">
+            <span>
+              {recorded ? 'Recorded observation' : c.observed_ts ? utc(c.observed_ts) : 'No observation time'}
+            </span>
+            <span className="evidence-link">Evidence →</span>
+          </span>
+        </button>
+      ))}
+    </>
   )
 }

@@ -1,72 +1,136 @@
-# Runbook — run, test, deploy, film
+# Run FloodCut locally
 
-## Local (zero-setup: SQLite LocalStore)
+## First launch
 
-```bash
-cd floodcut/api && pip install -r requirements.txt
-uvicorn floodcut.main:app --port 8000          # API  → http://localhost:8000/docs
-cd ../web && npm install && npm run dev        # UI   → http://localhost:5173
+Start at the repository root with Python 3.10 or later, Node.js 20.19 or later in
+the 20.x series, or Node.js 22.12 or later, npm and Make. Setup downloads dependencies into `.venv/`
+and `web/node_modules/`.
+
+```sh
+make setup
+make demo
 ```
 
-Feed the live region (real fetches; needs network):
+Open [the replay](http://127.0.0.1:5173/). The terminal prints the address.
+Ctrl-C stops the server. To change the port, run `make demo PORT=5174`.
 
-```bash
-python ingest/fetch_rtfi.py                    # RTFI flooding points + gauge fallback
-python ingest/fetch_usgs.py --region erwin_tn
-python ingest/fetch_nws.py  --region erwin_tn  # observed + forecast (EMBT1)
-python ingest/scheduler.py                     # or: all of the above every 15 min
+After setup, the default replay works offline. One Python process serves the
+built client at `/` and the [API](http://127.0.0.1:5173/api/health) at
+`/api`. The launcher builds the client before serving it, binds only to
+`127.0.0.1` and starts no ingestion workers. It ignores existing database and
+region settings, loads the bundled regions into SQLite in memory and discards
+the store on exit. An occupied port stops the launch before the build.
+
+Without Make, use the equivalent commands from the same directory.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r api/requirements.txt
+(cd web && npm ci)
+.venv/bin/python scripts/demo.py --port 5173
 ```
 
-Offline / deterministic (uses the committed snapshots):
+The shell shortcut `./scripts/start-demo.sh` accepts the same options.
+`make setup PYTHON3=python3.12` selects the interpreter for creating the
+environment. To run an existing environment, set `PYTHON` to its interpreter,
+for example `PYTHON=/path/to/venv/bin/python make demo`.
 
-```bash
-python ingest/fetch_rtfi.py --from-file data/raw/2026-07-04_rtfi_flooding.json
+## Check the three views
+
+1. In **Erwin**, choose **+6h** and **Compare routes**. Station 4 still has
+   a 10-minute path to Unicoi County Hospital. At **+12h** there is no ground
+   route. The modeled path closes at 19:03. The facility board first detects
+   isolation at its next quarter-hour check, 19:15. These times describe
+   simulated connectivity. They cannot establish a safe departure time.
+2. Choose **Monroe Lake**. The July 14, 2026 recording compares one 547.67 ft
+   NOAA observation with 12 surveyed thresholds. It reached 10 of them.
+   The **Latest** tab reads the local store and starts empty in the isolated
+   demo. The optional **Online basemap** requests OpenStreetMap tiles.
+3. Open the [California recording](http://127.0.0.1:5173/california/#replay)
+   for an offline view. The **California gauges** link opens
+   [the latest readings](http://127.0.0.1:5173/california/) and contacts
+   public data services from the browser. Its feeds run independently of
+   the local Python workers.
+
+Restart the demo after editing source files. For a quick API check, open
+[`/api/health`](http://127.0.0.1:5173/api/health) and
+[`/api/regions`](http://127.0.0.1:5173/api/regions). The full route list
+is in the [OpenAPI document](http://127.0.0.1:5173/api/openapi.json).
+
+## Verify the implementation
+
+| Command | What it runs |
+| --- | --- |
+| `make test` | Python API and ingestion tests, web unit tests and California data tests |
+| `make verify` | All tests, a production client build with `VITE_API_URL=/api`, and two NetworkX comparisons |
+| `make bench` | Ten paired timing sweeps on the saved Erwin road graph |
+
+The [routing checks](../benchmarks/README.md) cover 86 bridge closures and
+3,360 modeled node-pair comparisons. The benchmark prints JSON to stdout.
+Run without Python's `-O` flag so assertions remain active.
+
+With Playwright and Chromium separately installed, leave `make demo`
+running and use another terminal for the browser checks. They exercise the
+real API, keyboard navigation, replay, recording, retry and mobile layout.
+The test blocks requests outside loopback.
+
+```sh
+cd web
+npm run test:browser -- http://127.0.0.1:5173/
 ```
 
-## Real OSM geometry (Ring-1 upgrade, run once per region)
+## Development servers and optional feeds
 
-```bash
-python ingest/fetch_osm.py --region erwin_tn            # writes osm_graph.json
-python ingest/fetch_osm.py --region erwin_tn --merge    # swaps into region.json
-cd api && pytest tests/test_engine_regression.py        # re-check narrative anchors!
+Stop the demo first. In separate terminals run `make api` and `make web`.
+The client on port 5173 calls the API on port 8000 directly. For example,
+[the development health endpoint](http://127.0.0.1:8000/health) has no
+`/api` prefix. The API reloads when Python source changes.
+
+The default development store is `data/floodcut.sqlite`. To change it, set
+`FLOODCUT_DB` to the same absolute path in the API and worker terminals.
+`FLOODCUT_REGIONS` selects a different region bundle directory. A nonempty
+`DATABASE_URL` selects PostGIS instead of SQLite.
+
+To fetch Monroe observations once, run `make ingest`. For a continuous
+refresh of both regions, run `.venv/bin/python ingest/scheduler.py` in its
+own terminal. This contacts upstream services immediately and then every
+15 minutes until Ctrl-C. Both options need network access. A successful
+retrieval can contain an old measurement. Check the observation timestamp
+in Monroe's **Latest** view. The Erwin replay always uses its modeled levels.
+
+The optional map experiment reads the saved road graph without a network
+request.
+
+```sh
+.venv/bin/python ingest/fetch_osm.py --region erwin_tn --offline --merge
 ```
 
-`--merge` re-anchors facilities/impacts to nearest OSM nodes and prints review flags.
-**Review flags before filming.** If crossing times shift (different edge minutes),
-re-tune impact anchors — the regression test is the guardrail.
+Review the candidate in `data/regions/erwin_tn/region.osm.json`. Dropping
+`--offline` downloads a new `osm_graph.latest.json`. Neither operation
+replaces the shipped graph or validated region bundle. The replay uses
+16 modeled links. The larger street network provides map context and
+benchmark inputs. Snapping schematic facilities to arbitrary nearby roads
+changes the topology and can remove the isolation event entirely.
 
-## Production (PostGIS + pgRouting)
+## Optional PostGIS development
 
-```bash
-docker compose up -d db          # pgrouting/pgrouting image on :5433
-make db-init                     # applies api/db/schema.sql
-export DATABASE_URL=postgresql://floodcut:floodcut@localhost:5433/floodcut
-cd api && pytest                 # conformance suite now ALSO runs against PostGIS
-uvicorn floodcut.main:app        # API now uses PostGISStore
+The Compose service binds to loopback on port 5433 and uses local development
+credentials. The pinned database image is amd64, so an ARM host needs x86
+emulation in Docker. The SQLite demo runs natively. With Docker Compose
+and `psql` installed, initialize the schema and start the development API.
+
+```sh
+make db-up
+make db-init
+DATABASE_URL=postgresql://floodcut:floodcut@127.0.0.1:5433/floodcut make api
 ```
 
-## Tests
+The application seeds region bundles when the store opens. Stop the API
+with Ctrl-C and the local database with `docker compose stop db`. The
+Compose volume retains its data.
 
-```bash
-cd api && pytest -q              # 34 tests: regression + conformance + matching + ingest + API
-cd web && npm run build          # frontend build check
-```
-
-## Deploy (cheap, per plan §6)
-
-- **API + ingest:** Fly.io or Render (one small instance; run `ingest/scheduler.py`
-  as a background process or cron). Set `DATABASE_URL` (Supabase Postgres has PostGIS;
-  ask support to enable pgrouting, or run engine-dijkstra mode which needs no extension).
-- **Web:** `npm run build` → deploy `web/dist` to Vercel/Netlify; set `VITE_API_URL`.
-- Keep the instance up through judging (finalists may be asked to present remotely).
-
-## Filming quick-reference (full script: PHASE3_VIDEO_SCRIPT.md)
-
-1. Erwin replay, board at Now → top-3 risks in <60 s.
-2. Timeline +6h → hospital down to one route; **+12h → NO ground route** (judge moment).
-3. Route Mode → last reliable departure 19:03.
-4. Evidence Drawer → threshold, gauge, confidence, provenance.
-5. Switch region → Monroe Lake LIVE, real timestamps, margins vs threshold.
-6. Inject +3 ft → board re-ranks, River Rd floods NOW, badge shows.
-7. 12-hour briefing → download.
-Money shots on replay (deterministic); live region as its own short beat.
+Tests ignore the application's `DATABASE_URL`. To include PostGIS
+conformance tests, explicitly set `FLOODCUT_TEST_DATABASE_URL` to a
+**separate, initialized, disposable database** with
+[`api/db/schema.sql`](../api/db/schema.sql) applied. These tests write
+to that database. Leave the variable unset for the default SQLite suite.

@@ -1,6 +1,6 @@
 """Scheduled ingestion loop — 15-min refresh for USGS IV, RTFI, NWS/NWPS.
 
-Run on the deployed instance (or your Mac while filming the live region):
+Start explicitly when a network refresh is desired:
   python ingest/scheduler.py
 """
 from __future__ import annotations
@@ -34,7 +34,7 @@ def tick():
 
 
 if __name__ == "__main__":
-    tick()  # run once immediately so the UI has fresh data
+    tick()  # An immediate fetch does not imply recent measurements.
     sched = BlockingScheduler()
     sched.add_job(tick, "interval", minutes=15, id="floodcut-refresh")
     log.info("FloodCut ingestion loop started (15-min interval). Ctrl-C to stop.")

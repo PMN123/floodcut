@@ -1,12 +1,8 @@
-"""12-hour operational briefing — deterministic, generated from the action board.
-
-No generative model: the briefing is assembled from the same cards the board
-shows, with provenance. Formats: markdown (one-pager) and CSV (task list).
-"""
+"""Export a modeled 12-hour window from the same cards shown on the board."""
 from __future__ import annotations
 
+import csv
 import io
-import math
 
 from . import engine
 
@@ -16,53 +12,56 @@ def build_briefing(region: dict, now: float = 0.0, inject: float = 0.0) -> dict:
     crossings = engine.compute_crossings(region, inject)
     cards = engine.build_cards(region, now=now, horizon=12.0, inject=inject,
                                crossings=crossings)
-    window = [c for c in cards if c["crossing"] <= now + 12.0 + 1e-9]
-    later = [c for c in cards if c["crossing"] > now + 12.0 + 1e-9]
     return {
         "region": region["id"],
-        "title": f"FloodCut 12-hour operational briefing — {region['name']}",
+        "title": f"FloodCut 12-hour replay briefing · {region['name']}",
         "clock": engine.clock_from_hour(now, base),
         "integrity": region.get("integrity_banner", ""),
         "inject": inject,
-        "window": window,
-        "later": later,
+        "earlier": [c for c in cards if c["ttt"] < 0],
+        "window": [c for c in cards if 0 <= c["ttt"] <= 12],
+        "later": [c for c in cards if c["ttt"] > 12],
     }
 
 
 def to_markdown(b: dict) -> str:
     lines = [f"# {b['title']}",
              f"*Replay clock {b['clock']} · next 12 hours*",
-             "" if not b["inject"] else f"**TEST-DATA INJECTION ACTIVE: +{b['inject']} ft**",
-             f"> {b['integrity']}", ""]
-    lines.append("## Act in this window")
+             "" if not b["inject"] else f"**Test rise +{b['inject']:g} ft**",
+             f"> {b['integrity']}", "",
+             "Road closures use three-minute samples. Facility and community checks "
+             "run every 15 minutes. These times describe the model only.", ""]
+    lines.append("## Next 12 hours")
+    if not b["window"]:
+        lines.append("No new crossings in this window.")
     for c in b["window"]:
         t = "NOW" if c["ttt"] <= 0 else f"+{engine.fmt_dur(c['ttt'])} ({c['clock']})"
-        lines += [f"### {t} — {c['title']}",
-                  f"- **Status:** {c['sev'].upper()} · confidence {c['confidence']}",
-                  f"- **Consequence:** {c['consequence']}",
-                  f"- **Action:** {c['action']['head']}. {c['action']['body']}",
-                  f"- **Evidence:** {', '.join(map(str, c.get('sources', [])))}"
-                  + (f" · threshold {c.get('thr')} ft on gauge {c.get('gauge')}"
-                     if c.get("thr") else ""), ""]
+        lines += [f"### {t} · {c['title']}",
+                  f"- {c['consequence']}",
+                  f"- **{c['action']['head']}**. {c['action']['body']}",
+                  f"- Scenario inputs · {', '.join(map(str, c.get('sources', [])))}"
+                  + (f" · {c['thr']} ft at {c['gauge']}" if "thr" in c else ""), ""]
     if b["later"]:
-        lines.append("## Beyond 12 hours (watch)")
+        lines.append("## Beyond 12 hours")
         for c in b["later"]:
-            lines.append(f"- {c['clock']} — {c['title']} ({c['sev']})")
-    lines += ["", "---",
-              "*Generated deterministically from the FloodCut action board. "
-              "Every item traces to a gauge, threshold, and rule — no generative "
-              "model in the decision path.*"]
+            lines.append(f"- {c['clock']} · {c['title']}")
+    if b["earlier"]:
+        lines.append("## Already crossed")
+        for c in b["earlier"]:
+            lines.append(f"- {c['clock']} · {c['title']}")
+    lines += ["", "---", "*Replay only. These results cannot establish actual road conditions.*"]
     return "\n".join(lines)
 
 
 def to_csv(b: dict) -> str:
-    import csv
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["clock", "eta", "severity", "title", "action_head", "action_body",
+    w.writerow(["region", "mode", "replay_clock", "inject_ft",
+                "clock", "eta", "severity", "title", "action_head", "action_body",
                 "confidence", "threshold_ft", "gauge"])
-    for c in b["window"] + b["later"]:
-        w.writerow([c["clock"], engine.fmt_dur(max(0.0, c["ttt"])), c["sev"],
+    for c in b["window"] + b["later"] + b["earlier"]:
+        w.writerow([b["region"], "modeled replay", b["clock"], b["inject"],
+                    c["clock"], "earlier" if c["ttt"] < 0 else engine.fmt_dur(c["ttt"]), c["sev"],
                     c["title"], c["action"]["head"], c["action"]["body"],
                     c["confidence"], c.get("thr", ""), c.get("gauge", "")])
     return buf.getvalue()

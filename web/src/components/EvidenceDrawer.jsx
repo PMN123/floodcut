@@ -1,59 +1,138 @@
-import React from 'react'
+import React, { useLayoutEffect, useRef } from 'react'
+import GaugeForecast from './GaugeForecast.jsx'
+import { OBS_STATUS, utc } from '../view.js'
 
-// One click from any recommendation to its source, threshold, forecast,
-// confidence, and limitation — the "responsible handling" rubric moment.
-export default function EvidenceDrawer({ region, card, isLive, onClose }) {
-  const srcIds = (card.sources || []).filter((s) => region.sources[s])
+function Observation({ card, recorded }) {
+  const source = recorded
+    ? 'NOAA/NWS recorded observation'
+    : {
+        nwps_observed: 'NWS National Water Prediction Service',
+        usgs_iv: 'USGS instantaneous values',
+        rtfi_fallback: 'USGS flood impact reference',
+      }[card.observed_source] || card.observed_source
   return (
-    <div className="drawer">
-      <button className="x" onClick={onClose}>✕</button>
-      <h3>{card.title}</h3>
-      <div style={{ color: 'var(--faint)', fontSize: 12 }}>{card.sub}</div>
-      <dl>
-        <dt>When</dt>
-        <dd>{isLive
-          ? `Status: ${card.status?.toUpperCase()} — observed ${card.observed ?? '—'} ft vs threshold ${card.thr} ft (${card.margin_ft >= 0 ? '+' : ''}${card.margin_ft} ft) at ${card.observed_ts}`
-          : `Crosses threshold at ${card.clock} (replay clock)`}</dd>
-        <dt>Consequence</dt>
-        <dd>{card.consequence}</dd>
-        {card.action && <>
-          <dt>Recommended action (deterministic rule)</dt>
-          <dd><b>{card.action.head}.</b> {card.action.body}</dd>
-        </>}
-        {card.thr != null && <>
-          <dt>Threshold</dt>
-          <dd>{card.thr} ft on gauge <b>{card.gauge}</b>
-            {card.thr_type ? ` — ${card.thr_type}` : ''}</dd>
-        </>}
-        {card.forecast_crossing && <>
-          <dt>Forecast crossing (NWS/NWPS)</dt>
-          <dd>{card.forecast_crossing}</dd>
-        </>}
-        <dt>Confidence</dt>
-        <dd>{card.confidence}{card.confidence === 'Medium'
-          ? ' — inferred or partially-modeled threshold; verify locally' : ''}</dd>
-        <dt>Provenance</dt>
-        <dd>
-          {srcIds.length === 0 && <span>{(card.sources || []).join(', ')}</span>}
-          {srcIds.map((s) => {
-            const src = region.sources[s]
-            return (
-              <div className="srcrow" key={s}>
-                <b>{src.label}</b><br />
-                <span style={{ color: 'var(--dim)' }}>
-                  {src.owner} · refresh {src.refresh} · {src.license}</span><br />
-                <span style={{ color: 'var(--faint)' }}>{src.kind}</span>
-              </div>
-            )
-          })}
-        </dd>
-        <dt>Limitations</dt>
-        <dd style={{ color: 'var(--dim)' }}>
-          {region.mode === 'replay'
-            ? 'Replay values are representative/modeled — labeled throughout. Live APIs are real; nothing here claims to be an official reading.'
-            : 'Provisional USGS/NWS data subject to revision. Verify before official use.'}
-        </dd>
-      </dl>
-    </div>
+    <>
+      <dt>{recorded ? 'Recorded comparison' : 'Recent observation'}</dt>
+      <dd>
+        <b>{OBS_STATUS[card.status]}</b>
+        {card.observed != null && (
+          <>
+            {' '}
+            · Last reading {card.observed} ft · {utc(card.observed_ts)}
+          </>
+        )}
+        {card.status !== 'unknown' && card.margin_ft != null && (
+          <p>
+            {card.margin_ft === 0
+              ? 'At threshold'
+              : Math.abs(card.margin_ft) + ' ft ' + (card.margin_ft < 0 ? 'below' : 'above') + ' threshold'}
+          </p>
+        )}
+      </dd>
+      {card.observed != null && (
+        <>
+          <dt>{recorded ? 'Freshness when archived' : 'Observation freshness'}</dt>
+          <dd>
+            {card.observation_staleness || 'unknown'} · {source}
+            {card.fallback_retrieved_at && (
+              <p>Retrieved {utc(card.fallback_retrieved_at)}. Observation time was not provided.</p>
+            )}
+          </dd>
+        </>
+      )}
+    </>
+  )
+}
+
+export default function EvidenceDrawer({ region, card, isLive, recorded, onClose }) {
+  const dialog = useRef(null)
+  useLayoutEffect(() => {
+    const node = dialog.current
+    node.showModal()
+    return () => node.close()
+  }, [])
+  return (
+    <dialog
+      ref={dialog}
+      className="drawer"
+      aria-labelledby="evidence-title"
+      onClose={onClose}
+      onClick={(e) => {
+        if (e.target === dialog.current) dialog.current.close()
+      }}
+    >
+      <div className="drawer-body">
+        <button aria-label="Close evidence" className="btn close" onClick={() => dialog.current.close()}>
+          Close
+        </button>
+        <span className="eyebrow">
+          {isLive ? (recorded ? 'Recorded · 14 Jul 2026' : 'Gauge evidence') : 'Modeled replay'}
+        </span>
+        <h2 id="evidence-title">{card.title}</h2>
+        <p className="footnote">{card.sub}</p>
+        <dl>
+          {isLive ? (
+            <Observation card={card} recorded={recorded} />
+          ) : (
+            <>
+              <dt>{card.fac_node ? 'First isolation check' : 'Threshold crossing'}</dt>
+              <dd>
+                {card.clock} on the replay clock.
+                {card.fac_node && ' The board samples every 15 minutes. A road can close between checks.'}
+              </dd>
+            </>
+          )}
+          {card.thr != null && (
+            <>
+              <dt>Threshold</dt>
+              <dd>
+                {card.thr} ft · {region.gauges[card.gauge]?.name || card.gauge}
+                {card.thr_type && <p>{card.thr_type}</p>}
+              </dd>
+            </>
+          )}
+          <dt>Consequence</dt>
+          <dd>{card.consequence}</dd>
+          {card.action && (
+            <>
+              <dt>Scenario action</dt>
+              <dd>
+                <b>{card.action.head}.</b> {card.action.body}
+              </dd>
+            </>
+          )}
+          <dt>Confidence</dt>
+          <dd>
+            {card.confidence || 'Not assessed'}
+            {!isLive && ' within the modeled scenario.'}
+          </dd>
+        </dl>
+        {isLive && !recorded && <GaugeForecast card={card} />}
+        <h3>Sources</h3>
+        {(card.sources || []).map((id) => {
+          const src = region.sources[id]
+          if (!src) return <p key={id}>{id}</p>
+          return (
+            <div className="srcrow" key={id}>
+              {/^https?:\/\//.test(src.url || '') ? (
+                <a href={src.url} target="_blank" rel="noreferrer">
+                  {src.label} ↗
+                </a>
+              ) : (
+                <b>{src.label}</b>
+              )}
+              <p>
+                {src.owner} · {src.license}
+              </p>
+            </div>
+          )
+        })}
+        <p className="footnote">
+          {!isLive
+            ? 'Road links, river levels and thresholds are modeled. Public sources provide geographic and historical context.'
+            : 'Water levels and impact thresholds alone cannot establish whether a road is passable.'}
+        </p>
+      </div>
+    </dialog>
   )
 }

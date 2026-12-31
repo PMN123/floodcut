@@ -1,14 +1,11 @@
-"""THE TRUST BACKBONE — regression test reproducing the validated Phase 2 numbers.
-
-These golden values were verified in Node against the demo engine
-(FloodCut_Demo.html) and documented in CLAUDE.md §5:
+"""Expected results for the modeled Erwin replay.
 
   RP1 +1.75h (13:45) · RP2 +5.00h (17:00) · RP4 +5.15h (17:09)
   RP3 +7.05h (19:03) · RP6 +8.45h (20:27) · RP5 +10.35h (22:21)
   Hospital isolation +7.25h (19:15) · Nursing/Riverview +10.5h (22:30)
   Normal S4->H route 10 min · Inject +3ft: RP1 floods now, RP2/RP4 ~ +3.4h
 
-If any assertion here fails, the port has diverged from the validated engine.
+These constrain the model's behavior, not the timing of actual road closures.
 """
 import json
 import math
@@ -80,7 +77,7 @@ def test_hospital_single_fragile_route_at_plus6(region, crossings):
     r = engine.dijkstra(region, "S4", "H", crossings, 6.0)
     assert r["time"] != math.inf
     assert any(e.get("rp") == "RP3" for e in r["edges"])
-    # At +12h the hospital is fully isolated — the judge moment.
+    # At +12h the hospital is fully isolated on the modeled graph.
     assert engine.dijkstra(region, "S4", "H", crossings, 12.0)["time"] == math.inf
 
 
@@ -95,16 +92,59 @@ def test_inject_3ft_reranks(region):
     assert cx["RP1"] == 0.0                      # River Rd floods NOW
     assert cx["RP2"] == pytest.approx(3.40)      # Chestoa pulled to ~+3.4h
     assert cx["RP4"] == pytest.approx(3.40)      # Spivey pulled to ~+3.4h
+    # Exactly on a three-minute sample. Repeated 0.05 additions used to miss it.
+    assert cx["RP5"] == 7.5
     cards = engine.build_cards(region, now=0.0, horizon=0.0, inject=3.0)
     assert cards[0]["id"] == "RP1" and cards[0]["sev"] == "flooded"
 
 
-def test_route_compare_last_reliable_departure(region):
+def test_route_compare_access_loss_time(region):
     rc = engine.route_compare(region, "S4", "H", now=0.0, horizon=12.0)
     assert rc["normal"]["time"] == 10
     assert rc["isolation_hour"] == pytest.approx(7.05)   # graph loses S4->H when RP3 crosses
-    assert rc["last_reliable_departure"] == "19:03"
+    assert rc["access_loss_time"] == "19:03"
     assert rc["forecast"]["time"] == math.inf            # +12h: no ground route
+
+
+@pytest.mark.parametrize("now", [0.01, 6.99, 7.05, 12.0, 24.0])
+def test_scrubbing_does_not_move_the_closure_clock(region, now):
+    route = engine.route_compare(region, "S4", "H", now=now, horizon=0)
+    assert route["isolation_hour"] == 7.05
+    assert route["access_loss_time"] == "19:03"
+    assert (route["current"]["time"] == math.inf) == (now >= 7.05)
+
+
+@pytest.mark.parametrize("inject", [0, 3])
+def test_event_driven_access_loss_matches_full_reachability_sweep(region, inject):
+    """Independent connectivity oracle checks every destination on both grids."""
+    import networkx as nx
+
+    crossings = engine.compute_crossings(region, inject)
+    route_loss, board_loss = {}, {}
+    for tick in range(481):
+        hour = tick / 20
+        graph = nx.Graph()
+        graph.add_nodes_from(region["nodes"])
+        graph.add_edges_from(
+            (e["a"], e["b"]) for e in region["edges"]
+            if crossings.get(e.get("rp"), math.inf) > hour
+        )
+        for dest in set(graph) - nx.node_connected_component(graph, "S4"):
+            route_loss.setdefault(dest, hour)
+            if tick % 5 == 0:
+                board_loss.setdefault(dest, hour)
+    for dest in region["nodes"]:
+        assert engine.access_loss_hour(region, "S4", dest, crossings) == route_loss.get(dest, math.inf)
+        assert engine.isolation_hour(region, "S4", dest, crossings) == board_loss.get(dest, math.inf)
+
+
+def test_disconnected_or_never_closed_access():
+    region = {"nodes": {"a": {}, "b": {}, "c": {}},
+              "edges": [{"a": "a", "b": "b", "min": 1, "rp": "rp"}]}
+    assert engine.access_loss_hour(region, "a", "c", {}) == 0
+    assert engine.access_loss_hour(region, "a", "b", {"rp": 24.0}) == 24
+    assert engine.access_loss_hour(region, "a", "b", {"rp": math.inf}) == math.inf
+    assert engine.isolation_hour(region, "a", "a", {"rp": 0}) == math.inf
 
 
 def test_status_semantics():

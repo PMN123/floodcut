@@ -1,35 +1,52 @@
 import React from 'react'
 
-export default function Timeline({ region, timeline, now, horizon, setHorizon,
-  playing, setPlaying, inject, setInject, reset }) {
-  const stops = timeline?.horizons || []
+export default function Timeline({ region, timeline, view, setView, playing, toggleReplay, reset }) {
+  const { inject, now, horizon } = view
+  const gauge = Object.keys(region.gauges)[0]
   const base = region.clock_base_minutes ?? 720
-  const clock = (h) => {
-    const t = base + Math.round(h * 60)
-    return `${String(Math.floor((t / 60) % 24)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`
-  }
-  const g = Object.keys(region.gauges)[0]
   return (
-    <div className="timeline">
-      {stops.map((s) => (
-        <button key={s.h} className={horizon === s.h ? 'on' : ''}
-          onClick={() => setHorizon(s.h)}>
-          {s.label}
-          <span className="sub">{s.clock} · {s.stages[g]} ft</span>
+    <section className="timeline" aria-label="Modeled flood replay">
+      <div className="gauge">
+        <span className="eyebrow">Modeled river stage</span>
+        <strong>{region.gauges[gauge].name.split(' at ')[0]}</strong>
+      </div>
+      <div className="horizons" role="group" aria-label="Forecast horizon">
+        {timeline.horizons
+          .filter((s) => now + s.h <= 24)
+          .map((s) => {
+            const tomorrow = base + (now + s.h) * 60 >= 24 * 60 && base + now * 60 < 24 * 60
+            return (
+              <button
+                key={s.h}
+                aria-pressed={horizon === s.h}
+                onClick={() => setView((v) => (v.now + s.h <= 24 ? { ...v, horizon: s.h } : v))}
+              >
+                <b>{s.label}</b>
+                <span className="clock">
+                  {s.clock}
+                  {tomorrow && <sup title="Next day">+1</sup>}
+                </span>
+                <span>{s.stages[gauge]} ft</span>
+              </button>
+            )
+          })}
+      </div>
+      <div className="playback" role="group" aria-label="Replay controls">
+        <button className="btn" aria-pressed={playing} onClick={toggleReplay}>
+          <span aria-hidden="true">{playing ? 'Ⅱ' : '▶'}</span> {playing ? 'Pause' : 'Replay'}
         </button>
-      ))}
-      <span style={{ width: 14 }} />
-      <button className={playing ? 'on' : ''} onClick={() => setPlaying(!playing)}>
-        {playing ? '⏸ Pause' : '▶ Replay'}
-      </button>
-      <button className={inject > 0 ? 'warn on' : 'warn'}
-        title="Test-data injection (+3 ft) — proves the board re-ranks on changing data"
-        onClick={() => setInject(inject > 0 ? 0 : 3)}>
-        {inject > 0 ? '⚠ Injection ON (+3 ft)' : 'Inject +3 ft test rise'}
-      </button>
-      <button onClick={reset}>Reset</button>
-      <span className="clock">Replay clock <b>{clock(now)}</b> · viewing{' '}
-        {horizon === 0 ? 'Now' : `+${horizon}h`}</span>
-    </div>
+        <button
+          className="btn inject"
+          aria-pressed={inject > 0}
+          title="Raise the modeled main river by 3 feet, with a smaller rise on the tributary."
+          onClick={() => setView((v) => ({ ...v, inject: v.inject ? 0 : 3 }))}
+        >
+          {inject ? 'Test rise on (+3 ft)' : 'Test +3 ft rise'}
+        </button>
+        <button className="btn" onClick={reset}>
+          Reset
+        </button>
+      </div>
+    </section>
   )
 }

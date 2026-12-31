@@ -1,16 +1,11 @@
-"""OSM/Overpass worker — real road geometry for a region (run on a networked machine).
+"""Build an undirected road graph with heuristic costs from OpenStreetMap ways.
 
-Pulls drivable ways in the region bbox, builds a routable graph (nodes at way
-endpoints/intersections, travel minutes from length and class speed), writes
-data/regions/<id>/osm_graph.json, and — with --merge — swaps the region
-bundle's modeled graph for the real one and updates geometry_status.
+The modeled Erwin replay and the larger benchmark graph are separate. A
+nearest-node merge of illustrative anchors does not reproduce that replay.
+Use --merge only to inspect the result in a separate region.osm.json file.
 
-NOTE: the narrative impact points (RP1-RP6) keep their node anchors by nearest
-match when merging; review matches before filming (they are flagged in output).
-
-Usage:
-  python ingest/fetch_osm.py --region erwin_tn          # fetch + write osm_graph.json
-  python ingest/fetch_osm.py --region erwin_tn --merge  # also swap into region.json
+    python ingest/fetch_osm.py --region erwin_tn            # write osm_graph.latest.json
+    python ingest/fetch_osm.py --region erwin_tn --offline  # read the fixed benchmark
 """
 from __future__ import annotations
 
@@ -19,7 +14,7 @@ import json
 import math
 import os
 
-from common import REPO, fetch_json, now_iso, save_raw_file
+from common import REPO, now_iso, save_raw_file
 
 OVERPASS = "https://overpass-api.de/api/interpreter"
 HIGHWAYS = "motorway|trunk|primary|secondary|tertiary|unclassified|residential"
@@ -40,7 +35,7 @@ def fetch_ways(bbox: list[float]) -> list[dict]:
          f'({s},{w},{n},{e});out geom;')
     import httpx
     r = httpx.post(OVERPASS, data={"data": q}, timeout=180.0,
-                   headers={"User-Agent": "FloodCut/0.3 (IEEE Response Quest entry)"})
+                   headers={"User-Agent": "FloodCut/0.3"})
     r.raise_for_status()
     return r.json().get("elements", [])
 
@@ -79,52 +74,74 @@ def build_graph(ways: list[dict]) -> dict:
     return {"nodes": nodes, "edges": edges}
 
 
-def run(region_id: str, merge: bool = False) -> dict:
+def run(region_id: str, merge: bool = False, offline: bool = False) -> dict:
     region_dir = os.path.join(REPO, "data", "regions", region_id)
     with open(os.path.join(region_dir, "region.json")) as f:
         region = json.load(f)
     bbox = region.get("bbox")
     if not bbox:
         raise SystemExit(f"region {region_id} has no bbox")
-    fetched = now_iso()
-    ways = fetch_ways(bbox)
-    save_raw_file(f"osm_{region_id}", OVERPASS, {"way_count": len(ways)}, fetched)
-    graph = build_graph(ways)
-    out = os.path.join(region_dir, "osm_graph.json")
-    with open(out, "w") as f:
-        json.dump({"_meta": {"fetched_at": fetched, "bbox": bbox,
-                             "ways": len(ways), "license": "ODbL (OpenStreetMap)"},
-                   **graph}, f)
-    result = {"ways": len(ways), "nodes": len(graph["nodes"]),
+    out = os.path.join(region_dir, "osm_graph.json" if offline else "osm_graph.latest.json")
+    if offline:
+        with open(out) as f:
+            cached = json.load(f)
+        fetched = cached["_meta"]["fetched_at"]
+        graph = {"nodes": cached["nodes"], "edges": cached["edges"]}
+        ways_n = cached["_meta"]["ways"]
+    else:
+        fetched = now_iso()
+        ways = fetch_ways(bbox)
+        save_raw_file(f"osm_{region_id}", OVERPASS, {"way_count": len(ways)}, fetched)
+        graph = build_graph(ways)
+        ways_n = len(ways)
+        if not graph["edges"]:
+            raise ValueError("No usable roads returned")
+        with open(out, "w") as f:
+            json.dump({"_meta": {"fetched_at": fetched, "bbox": bbox,
+                                 "ways": ways_n, "license": "ODbL (OpenStreetMap)"},
+                       **graph}, f)
+    result = {"ways": ways_n, "nodes": len(graph["nodes"]),
               "edges": len(graph["edges"]), "file": out}
     if merge:
-        # keep facility/impact anchors: snap each old named node to nearest new node
-        remap, flags = {}, []
+        if len(graph["nodes"]) < len(region["nodes"]):
+            raise ValueError("Too few road nodes for the scenario's named anchors")
+        # Retain each named anchor as an alias for its nearest unused road node.
+        flags, taken = [], set()
+        rename: dict[str, str] = {}  # osm node key -> symbolic key
         for key, old in region["nodes"].items():
-            best, bd = None, 1e9
-            for nk, nn in graph["nodes"].items():
-                d = (nn["lat"] - old["lat"]) ** 2 + (nn["lon"] - old["lon"]) ** 2
-                if d < bd:
-                    best, bd = nk, d
-            remap[key] = best
-            graph["nodes"][best] = {**graph["nodes"][best],
-                                    "label": old["label"], "type": old["type"]}
-            if bd ** 0.5 * 111 > 0.5:  # >~500 m — review!
-                flags.append(f"{key}: nearest OSM node is far; review anchor")
-        for lst in ("iso_facilities", "community_nodes"):
-            region[lst] = [remap[k] for k in region.get(lst, [])]
-        for fac in region.get("facilities", []):
-            fac["node"] = remap[fac["node"]]
-        for rp in region["impacts"].values():
-            if rp.get("node"):
-                rp["node"] = remap[rp["node"]]
-        if region.get("ems_origin"):
-            region["ems_origin"] = remap[region["ems_origin"]]
-        region["nodes"], region["edges"] = graph["nodes"], graph["edges"]
-        region["geometry_status"] = f"real OSM geometry (Overpass, {fetched}, ODbL)"
-        with open(os.path.join(region_dir, "region.json"), "w") as f:
+            anchor = (old["lon"], old["lat"])
+            distance, best = min(
+                (_dist_km(anchor, (n["lon"], n["lat"])), nk)
+                for nk, n in graph["nodes"].items() if nk not in taken
+            )
+            rename[best] = key
+            taken.add(best)
+            if distance > 0.5:
+                flags.append(f"{key} is {distance:.2f} km from its matched OSM node")
+        nodes: dict[str, dict] = {}
+        for nk, nn in graph["nodes"].items():
+            key = rename.get(nk)
+            if key:
+                old = region["nodes"][key]
+                nodes[key] = {**nn, "label": old["label"], "type": old["type"]}
+            else:
+                nodes[nk] = nn
+        for e in graph["edges"]:
+            e["a"] = rename.get(e["a"], e["a"])
+            e["b"] = rename.get(e["b"], e["b"])
+        # This heuristic can change the cut topology. Keep it out of the replay.
+        anchor_rp = {rp["node"]: rp_id
+                     for rp_id, rp in region["impacts"].items() if rp.get("node")}
+        for e in graph["edges"]:
+            rp = anchor_rp.get(e["a"]) or anchor_rp.get(e["b"])
+            if rp:
+                e["rp"] = rp
+        region["nodes"], region["edges"] = nodes, graph["edges"]
+        region["geometry_status"] = f"Experimental anchor matching on OSM roads ({fetched}, ODbL)"
+        review_file = os.path.join(region_dir, "region.osm.json")
+        with open(review_file, "w") as f:
             json.dump(region, f, indent=1)
-        result["merged"] = True
+        result["review_file"] = review_file
         result["review_flags"] = flags
     return result
 
@@ -132,6 +149,9 @@ def run(region_id: str, merge: bool = False) -> dict:
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--region", required=True)
-    ap.add_argument("--merge", action="store_true")
+    ap.add_argument("--merge", action="store_true",
+                    help="write experimental matches to region.osm.json for review")
+    ap.add_argument("--offline", action="store_true",
+                    help="reuse the existing osm_graph.json instead of hitting Overpass")
     args = ap.parse_args()
-    print(run(args.region, args.merge))
+    print(run(args.region, args.merge, args.offline))

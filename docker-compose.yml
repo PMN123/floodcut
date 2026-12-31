@@ -1,21 +1,18 @@
-# FloodCut production database: PostgreSQL + PostGIS + pgRouting.
-# Usage: docker compose up -d db && make db-init
+# Optional local database for development. These defaults are for loopback only.
 services:
   db:
-    # Official pgRouting image (includes PostGIS). If this tag is unavailable,
-    # any pgrouting/pgrouting:14-3.x tag works; postgis/postgis:14-3.3 + manual
-    # `CREATE EXTENSION pgrouting` also works if the pgrouting package is present.
-    image: pgrouting/pgrouting:14-3.3-3.4.2
+    image: pgrouting/pgrouting:14-3.5-3.6.3
+    platform: linux/amd64
     environment:
       POSTGRES_USER: floodcut
       POSTGRES_PASSWORD: floodcut
       POSTGRES_DB: floodcut
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - floodcut_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U floodcut"]
+      test: ["CMD-SHELL", "pg_isready -U floodcut -d floodcut"]
       interval: 5s
       timeout: 3s
       retries: 20

@@ -1,0 +1,48 @@
+{
+  "cpu": "Apple M5 Max",
+  "platform": "macOS-26.7.3-arm64-arm-64bit-Mach-O",
+  "python": "3.14.8",
+  "networkx": "3.6.1",
+  "seconds_cpu": 4.729,
+  "sha256": {
+    "bench.py": "9179a67b2318a617e8a52e8db97c5f93a0b2469099312f7d670935f016f29ab8",
+    "engine.py": "23bc1aad4a8f8d09a8072920fc88b97f8060c25e0343062ee006c61f2a31d834",
+    "osm_graph.json": "78ad7a4e3b4d82ec9187f47154c843f18ccefb11ddc4af616ea9aef014d4c3ed"
+  },
+  "nodes": 3697,
+  "edges": 4550,
+  "closures": 86,
+  "no_route": 50,
+  "detours": 36,
+  "paired_sweeps": 10,
+  "milliseconds_per_sweep": {
+    "baseline": [
+      183.0792,
+      177.887,
+      173.4847,
+      170.3723,
+      171.5578,
+      173.9029,
+      176.5044,
+      174.8032,
+      174.9192,
+      174.3117
+    ],
+    "prototype": [
+      58.6682,
+      60.5401,
+      62.0029,
+      60.5532,
+      56.518,
+      58.717,
+      57.6303,
+      56.2812,
+      56.7622,
+      57.5595
+    ]
+  },
+  "baseline_median_ms": 174.557,
+  "prototype_median_ms": 58.149,
+  "ratio_of_medians": 3.002,
+  "duration_reduction_pct": 66.69
+}

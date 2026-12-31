@@ -1,12 +1,7 @@
-"""RTFI reference point -> road segment matching.
-
-LocalStore path (shapely). The PostGIS path is the equivalent KNN query in
-PostGISStore.nearest_edge / api/db/schema.sql. Method per PHASE3_PLAN §risk:
-nearest segment within max_m, with a name-token boost; low-confidence matches
-are flagged rather than hidden, and the demo dataset allows manual correction.
-"""
+"""Experimental proximity matching for small local extracts. No closure inference."""
 from __future__ import annotations
 
+import math
 import re
 from typing import Optional
 
@@ -22,21 +17,22 @@ def match_impact_to_edge(region: dict, lat: float, lon: float,
     """Nearest edge to (lat, lon) within max_m; name-token overlap boosts confidence."""
     from shapely.geometry import LineString, Point
 
-    pt = Point(lon, lat)
-    best = None
+    # Local equirectangular approximation around the reference point.
+    # At 60 degrees latitude a degree of longitude spans half as many meters.
+    scale = 111_320 * math.cos(math.radians(lat))
+    pt = Point(0, 0)
+    nearest, distance = None, math.inf
     for e in region["edges"]:
         a, b = region["nodes"][e["a"]], region["nodes"][e["b"]]
         coords = e.get("geometry") or [[a["lon"], a["lat"]], [b["lon"], b["lat"]]]
-        line = LineString(coords)
-        # crude meters conversion adequate at county scale
-        d_deg = line.distance(pt)
-        d_m = d_deg * 111_320
-        if best is None or d_m < best["distance_m"]:
-            best = {"edge": e, "distance_m": round(d_m, 1)}
-    if best is None or best["distance_m"] > max_m:
+        line = LineString([((x - lon) * scale, (y - lat) * 111_320) for x, y in coords])
+        d_m = line.distance(pt)
+        if d_m < distance:
+            nearest, distance = e, d_m
+    if nearest is None or distance > max_m:
         return None
-    overlap = _norm_tokens(impact_name) & _norm_tokens(best["edge"].get("name", ""))
-    best["name_match"] = bool(overlap)
-    best["confidence"] = "High" if (overlap and best["distance_m"] < 100) else (
-        "Medium" if best["distance_m"] < 100 or overlap else "Low")
-    return best
+    overlap = _norm_tokens(impact_name) & _norm_tokens(nearest.get("name", ""))
+    confidence = "High" if overlap and distance < 100 else (
+        "Medium" if distance < 100 or overlap else "Low")
+    return {"edge": nearest, "distance_m": round(distance, 1),
+            "name_match": bool(overlap), "confidence": confidence}
